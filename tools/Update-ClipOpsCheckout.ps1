@@ -59,14 +59,14 @@ $local = Invoke-CheckedGit -Arguments @('rev-parse', 'HEAD')
 # Fetch updates only remote-tracking metadata, not source files or user projects.
 Invoke-CheckedGit -Arguments @('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main') | Out-Null
 $remote = Invoke-CheckedGit -Arguments @('rev-parse', 'refs/remotes/origin/main')
-if ($local -eq $remote) {
-    Write-Output "ClipOps main checkout already matches GitHub: $local"
-    return
-}
 if ($ExpectedSha) {
     if ($ExpectedSha -notmatch '^[0-9a-fA-F]{40}$' -or $remote -ne $ExpectedSha.ToLowerInvariant()) {
         throw "GitHub main SHA ($remote) does not match the explicitly expected commit."
     }
+}
+if ($local -eq $remote) {
+    Write-Output "ClipOps main checkout already matches GitHub: $local"
+    return
 }
 & git -C $Root merge-base --is-ancestor $local $remote | Out-Null
 if ($LASTEXITCODE -ne 0) {
@@ -99,16 +99,47 @@ if (-not $Apply) {
     return
 }
 
-# Never replace running application files; the operator can restart after updating.
-if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
-    $listeners = @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
-    if ($listeners.Count -gt 0) {
-        throw 'ClipOps appears to be listening on local port 8765. Stop the desktop server before applying an update.'
+# Refuse to apply if the available local process and port checks cannot run.
+# The operator must also stop Studio instances in WSL or on nonstandard launchers.
+foreach ($command in @('Get-NetTCPConnection', 'Get-CimInstance')) {
+    if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
+        throw "Cannot inspect local Studio processes and listeners ($command unavailable). No update."
     }
+}
+try {
+    $connections = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+    $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+} catch {
+    throw "Cannot inspect local Studio processes and listeners. No update. $($_.Exception.Message)"
+}
+if ($processes.Count -eq 0) {
+    throw 'Cannot inspect local processes. No update.'
+}
+$uninspectable = @($processes | Where-Object {
+    $_.Name -match '^(?i:pythonw?|py|clipops.*)\.exe$' -and
+        [string]::IsNullOrWhiteSpace([string]$_.CommandLine)
+})
+if ($uninspectable.Count -gt 0) {
+    throw 'A possible ClipOps process has no readable command line. Stop it or inspect it before updating.'
+}
+$studioProcesses = @($processes | Where-Object {
+    $_.CommandLine -match '(?i)(?:^|[\\/\s"])studio\.py(?:\s|"|$)|(?:^|\s)-m\s+studio(?:\s|$)'
+})
+if ($studioProcesses.Count -gt 0 -or @($connections | Where-Object { $_.LocalPort -eq 8765 }).Count -gt 0) {
+    throw 'ClipOps may still be running. Stop the desktop server before applying an update.'
+}
+
+# Recheck immediately before updating in case this checkout changed during CI lookup.
+if ((Invoke-CheckedGit -Arguments @('symbolic-ref', '--quiet', '--short', 'HEAD')) -ne 'main' -or
+    (Invoke-CheckedGit -Arguments @('rev-parse', 'HEAD')) -ne $local -or
+    (Invoke-CheckedGit -Arguments @('status', '--porcelain=v1', '--untracked-files=all'))) {
+    throw 'The checkout changed during preflight. No update; preserve and inspect the local work.'
 }
 $checkpoint = "backup/clipops-before-update-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 Invoke-CheckedGit -Arguments @('branch', $checkpoint, $local) | Out-Null
-Invoke-CheckedGit -Arguments @('merge', '--ff-only', 'refs/remotes/origin/main') | Out-Null
+# Merge the immutable SHA whose push CI passed, not a remote-tracking ref which
+# another fetch can move. Refuse to overwrite ignored user files as well.
+Invoke-CheckedGit -Arguments @('merge', '--ff-only', '--no-overwrite-ignore', $remote) | Out-Null
 $installed = Invoke-CheckedGit -Arguments @('rev-parse', 'HEAD')
 if ($installed -ne $remote) {
     throw "Unexpected installed commit $installed (expected $remote). Inspect before launching."
