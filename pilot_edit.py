@@ -339,6 +339,18 @@ def _ass_escape(text):
     return text.replace("\\", "\\\u2060").replace("{", r"\{").replace("}", r"\}")
 
 
+def _has_rtl_text(text):
+    """Detect scripts and directional controls needing the safe libass path.
+
+    ASS inline colour overrides split text into independently shaped runs in
+    libass. In an RTL or mixed-direction sentence this can reorder the runs,
+    even with ``shaping=complex``. Keep the whole caption in one run instead
+    of sacrificing the text's meaning for word highlighting.
+    """
+    return any(unicodedata.bidirectional(char) in {"R", "AL", "AN", "RLE", "RLO", "RLI"}
+               for char in text)
+
+
 def _caption_files(directory, segments, ranges, style, platform, dimensions, brand, center_band=False):
     width, height = dimensions
     short_side = min(width, height)
@@ -376,10 +388,14 @@ def _caption_files(directory, segments, ranges, style, platform, dimensions, bra
             tokens = [w for line in lines for w in line.split()]
             if len(tokens) != len(timed):
                 timed = []
+            rtl_fallback = bool(timed and _has_rtl_text(cue["text"]))
+            if rtl_fallback:
+                timed = []
             captions.append({"start": a, "end": b, "text": cue["text"], "lines": lines,
                              "line_widths": widths, "max_width": max_width,
                              "block_height": block_height, "max_height": max_height,
-                             "font_size": size, "timing": "word-highlight" if timed else "phrase"})
+                             "font_size": size, "timing": "word-highlight" if timed else "phrase",
+                             **({"animation_fallback": "rtl-shaping"} if rtl_fallback else {})})
             safe_lines = [html.escape(line, quote=False) for line in lines]
             srt += [str(len(captions)), f"{sec_to_stamp(a)} --> {sec_to_stamp(b)}", *safe_lines, ""]
             vtt += [f"{sec_to_stamp(a, True)} --> {sec_to_stamp(b, True)}", *safe_lines, ""]
@@ -937,13 +953,17 @@ def render(source: Path, output: Path, start: float, end: float, segments: list,
                                  ("captions.vtt", out.with_suffix(".vtt")), ("render.mp4", out)):
             os.chmod(directory / filename, 0o600)
             os.replace(directory / filename, target)
+    warnings = (["Word highlighting was disabled for right-to-left or mixed-direction captions "
+                 "to preserve reading order. Review the rendered captions against the audio."]
+                if any(cue.get("animation_fallback") == "rtl-shaping" for cue in captions) else [])
     return {"file": str(out), "srt": str(out.with_suffix(".srt")), "vtt": str(out.with_suffix(".vtt")),
             "start": start, "end": end, "duration": round(length, 6), "expected_duration": round(length, 6),
             "style": style, "platform": platform, "resolution": resolution,
             "dimensions": [width, height], "source_dimensions": [source_width, source_height],
             "upscaled": factor > 1.001, "foreground_scale": round(factor, 4), "framing": mode,
             "framing_reason": evidence, "requested_framing": framing, "captions": captions,
-            "caption_mode": sorted({cue["timing"] for cue in captions}), "encoder": used_encoder,
+            "caption_mode": sorted({cue["timing"] for cue in captions}), "warnings": warnings,
+            "encoder": used_encoder,
             "encoder_requested": encoder, "encoder_probes": trace,
             "retained_source_ranges": ranges, "has_audio": audio, "push_in": push_in,
             "punch_ins": punch_plan,

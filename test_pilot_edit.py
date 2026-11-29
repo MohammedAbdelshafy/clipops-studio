@@ -1,4 +1,5 @@
 """Real FFmpeg integration and editorial-timing regression tests for pilot presets."""
+from dataclasses import replace
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,18 +25,59 @@ class CaptionTests(unittest.TestCase):
                                        edit._brand(None, profile))
             return cues, (root / "captions.ass").read_text(), (root / "captions.vtt").read_text()
 
-    def test_genuine_word_timings_mixed_script_and_clipped_boundaries(self):
+    def test_mixed_script_word_timings_use_safe_phrase_rendering(self):
         rows = [{"start": 10, "end": 12, "text": "ليه RGB مهم؟",
                  "words": [{"start": 10, "end": 10.45, "word": "ليه"},
                            {"start": 10.6, "end": 11, "word": "RGB"},
                            {"start": 11.4, "end": 12, "word": "مهم؟"}]}]
         cues, ass, vtt = self.captions(rows, [(10.3, 11.9)])
-        self.assertEqual([c["timing"] for c in cues], ["word-highlight"])
+        self.assertEqual([c["timing"] for c in cues], ["phrase"])
+        self.assertEqual(cues[0]["animation_fallback"], "rtl-shaping")
         self.assertEqual((cues[0]["start"], cues[0]["end"]), (0, 1.6))
-        self.assertIn("0:00:00.30,0:00:00.70", ass)
+        self.assertEqual(ass.count("Dialogue:"), 1)
+        self.assertNotIn(r"{\1c", ass)
         self.assertIn("00:00:00.000 --> 00:00:01.600", vtt)
         self.assertIn("ليه RGB مهم؟", vtt)
         self.assertLessEqual(max(cues[0]["line_widths"]), cues[0]["max_width"])
+
+    def test_left_to_right_words_still_highlight_at_their_real_times(self):
+        rows = [{"start": 10, "end": 12, "text": "Why RGB matters?",
+                 "words": [{"start": 10, "end": 10.45, "word": "Why"},
+                           {"start": 10.6, "end": 11, "word": "RGB"},
+                           {"start": 11.4, "end": 12, "word": "matters?"}]}]
+        cues, ass, _ = self.captions(rows, [(10.3, 11.9)])
+        self.assertEqual(cues[0]["timing"], "word-highlight")
+        self.assertNotIn("animation_fallback", cues[0])
+        self.assertIn("0:00:00.30,0:00:00.70", ass)
+        self.assertIn(r"{\1c", ass)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg toolchain required")
+    def test_rtl_render_matches_a_single_shaped_line(self):
+        # Compare decoded pixels, not only generated ASS strings: colour tags in
+        # otherwise valid ASS have actually reordered Arabic runs in libass.
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = edit.STYLES["egyptian"]
+            for phrase in ("إزاي تختار الألوان الصح", "ليه RGB مهم؟"):
+                words = phrase.split()
+                rows = [{"start": 0, "end": len(words) * .5, "text": phrase,
+                         "words": [{"start": i * .5, "end": (i + 1) * .5, "word": word}
+                                   for i, word in enumerate(words)]}]
+                frames = []
+                for name, style in (("requested", profile), ("reference", replace(profile, highlight=False))):
+                    directory = Path(tmp) / name
+                    directory.mkdir(exist_ok=True)
+                    edit._caption_files(directory, rows, [(0, len(words) * .5)], style, "reels",
+                                        (480, 720), edit._brand(None, style))
+                    proc = subprocess.run(
+                        ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                         "color=c=black:s=480x720:r=2:d=3", "-vf",
+                         r"ass=filename=captions.ass:shaping=complex,select=eq(n\,1)",
+                         "-frames:v", "1", "-pix_fmt", "rgb24", "-c:v", "rawvideo", "-threads", "1",
+                         "-f", "rawvideo", "pipe:1"], cwd=directory, check=True, capture_output=True)
+                    frames.append(proc.stdout)
+                with self.subTest(phrase=phrase):
+                    self.assertGreater(len(set(frames[0])), 1, "caption frame was blank")
+                    self.assertEqual(frames[0], frames[1])
 
     def test_caption_edit_discards_stale_word_animation_and_escapes_markup(self):
         rows = [{"start": 2, "end": 3, "text": "Edited <b> a {tag}",
@@ -104,6 +146,19 @@ class RenderTests(unittest.TestCase):
         text = Path(result["srt"]).read_text()
         self.assertIn("00:00:00,700 --> 00:00:02,000", text)
         self.assertIn("شكل الضوء", text)
+
+    def test_render_reports_rtl_fallback_without_disabling_english_highlights(self):
+        rows = [{"start": .1, "end": .9, "text": "إزاي تختار",
+                 "words": [{"start": .1, "end": .45, "word": "إزاي"},
+                           {"start": .5, "end": .9, "word": "تختار"}]},
+                {"start": 1.6, "end": 2.5, "text": "choose colors",
+                 "words": [{"start": 1.6, "end": 2, "word": "choose"},
+                           {"start": 2.1, "end": 2.5, "word": "colors"}]}]
+        rendered = edit.render(self.source, self.root / "rtl.mp4", 0, 2.7, rows,
+                               "egyptian", "reels", resolution=720, encoder="cpu")
+        self.assertEqual(rendered["caption_mode"], ["phrase", "word-highlight"])
+        self.assertTrue(any("right-to-left" in warning for warning in rendered["warnings"]))
+        self.assertIn("إزاي تختار", Path(rendered["srt"]).read_text(encoding="utf-8"))
 
     def test_rejected_4k_and_unlicensed_asset_leave_no_output(self):
         out = self.root / "bad.mp4"
