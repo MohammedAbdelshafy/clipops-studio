@@ -420,7 +420,12 @@ class DeskHandler(BaseHTTPRequestHandler):
         if media_type not in compatible:
             raise RequestError(415, 'The selected file type does not match its video extension.')
         transcript = meta.get('transcript')
-        if transcript is None and self.server.model is None:
+        visual_only = meta.get('visual_only', False)
+        if type(visual_only) is not bool:
+            raise RequestError(400, 'Visual-only analysis must be true or false.')
+        if visual_only and transcript is not None:
+            raise RequestError(400, 'Choose either a transcript or visual-only analysis.')
+        if transcript is None and self.server.model is None and not visual_only:
             raise RequestError(400, 'Choose a timestamped transcript or start Studio with --model.')
         if transcript is not None and not isinstance(transcript, (dict, list)):
             raise RequestError(400, 'Choose a timestamped JSON transcript.')
@@ -430,7 +435,7 @@ class DeskHandler(BaseHTTPRequestHandler):
         name = meta.get('name') or Path(filename).stem
         if not isinstance(name, str) or not name.strip() or len(name) > 140:
             raise RequestError(400, 'Enter a project name of at most 140 characters.')
-        return {'filename': filename, 'name': name.strip(), 'transcript': transcript,
+        return {'filename': filename, 'name': name.strip(), 'transcript': transcript, 'visual_only': visual_only,
                 'render_count': count, 'style': meta.get('style', 'podcast'),
                 'platform': meta.get('platform', 'shorts')}
 
@@ -440,7 +445,8 @@ class DeskHandler(BaseHTTPRequestHandler):
             from pilot import save_json
             transcript = work / 'timed-transcript.json'
             save_json(transcript, spec['transcript'])
-        return self.server.engine.create_project(media, self.server.root, transcript=transcript, model=self.server.model,
+        return self.server.engine.create_project(media, self.server.root, transcript=transcript,
+                model=None if spec.get('visual_only') else self.server.model, visual_only=spec.get('visual_only', False),
                 rights=True, name=spec['name'], render_count=spec['render_count'],
                 style=spec['style'], platform=spec['platform'], **options)
 
@@ -555,7 +561,8 @@ class DeskHandler(BaseHTTPRequestHandler):
                 if meta.get('transcript') is not None:
                     transcript = tmp / 'timed-transcript.json'
                     transcript.write_text(json.dumps(meta['transcript'], ensure_ascii=False), encoding='utf-8')
-                project_id = self.server.engine.create_project(source, self.server.root, transcript=transcript, model=self.server.model,
+                project_id = self.server.engine.create_project(source, self.server.root, transcript=transcript,
+                    model=None if meta['visual_only'] else self.server.model, visual_only=meta['visual_only'],
                     rights=True, name=meta['name'], render_count=count, style=meta.get('style', 'podcast'), platform=meta.get('platform', 'shorts'))
             try:
                 self.server.queue_job(project_id, count)

@@ -293,11 +293,14 @@ def _scan(path, has_audio, secs):
 
 
 def inspect_export(path: str | Path, expected_duration: float, dimensions, segments=None,
-                   source_info=None, *, prior_fingerprints=(), require_sidecars=False) -> dict:
+                   source_info=None, *, prior_fingerprints=(), require_sidecars=False,
+                   allow_no_captions=False) -> dict:
     """Return only technical gate status. Editorial approval is always a separate action.
 
     segments are clip-relative rendered caption cues. prior_fingerprints contains
     decoded_media_sha256 values from other exports intended to be distinct.
+    allow_no_captions is only for a deliberately captionless editorial workflow;
+    it never bypasses validation of captions that are present.
     """
     checks, evidence = {}, {}
     report = {"passed": False, "checks": checks, "evidence": evidence, "manual_review": list(MANUAL_REVIEW)}
@@ -331,10 +334,15 @@ def inspect_export(path: str | Path, expected_duration: float, dimensions, segme
     checks["av_start_alignment"] = start_delta is not None and start_delta <= tolerance
     checks["av_end_alignment"] = end_delta is not None and end_delta <= tolerance
     if segments is not None:
-        cap_checks, cap_evidence = _caption_report(segments, expected if expected is not None else seconds,
-                                                   media["dimensions"])
-        checks.update(cap_checks)
-        evidence["captions"] = cap_evidence
+        if allow_no_captions is True and segments == []:
+            checks["caption_intentionally_disabled"] = True
+            evidence["captions"] = {"count": 0, "mode": "intentionally captionless"}
+            report["manual_review"].append("Confirm that captionless delivery is intentional and suitable for this clip.")
+        else:
+            cap_checks, cap_evidence = _caption_report(segments, expected if expected is not None else seconds,
+                                                       media["dimensions"])
+            checks.update(cap_checks)
+            evidence["captions"] = cap_evidence
         sidecars = [Path(path).with_suffix(suffix) for suffix in (".srt", ".vtt")]
         if require_sidecars or any(item.exists() for item in sidecars):
             checks["editable_sidecars_match"] = all(_check_sidecar(item, segments) for item in sidecars)

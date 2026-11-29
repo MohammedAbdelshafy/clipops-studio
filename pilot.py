@@ -23,6 +23,7 @@ from uuid import uuid4
 import pilot_edit
 import pilot_intelligence
 import pilot_qc
+import clipops_scene_review
 
 MAX_MEDIA = pilot_qc.MAX_SOURCE_BYTES
 MAX_TRANSCRIPT = 24 * 1024**2
@@ -266,10 +267,14 @@ def create_project(source, root, *, transcript=None, model=None, rights=False, s
                    platform="shorts", audience="general", limit=24, render_count=5, language=None,
                    name=None, job_id=None, resolution=1080, framing="contain", brand=None,
                    speaker_positions=None, speaker_tracks=None, speaker_model=None, cleanup=False, push_in=False,
-                   reference=False, staged_upload=False):
+                   reference=False, staged_upload=False, visual_only=False):
     if rights is not True:
         raise ValueError("Confirm processing rights for this source before intake")
-    if transcript is None and model is None:
+    if type(visual_only) is not bool:
+        raise ValueError("Visual-only analysis must be true or false")
+    if visual_only and (transcript is not None or model is not None or speaker_tracks or speaker_model):
+        raise ValueError("Visual-only analysis cannot be combined with transcript or speech-model options")
+    if not visual_only and transcript is None and model is None:
         raise ValueError("A timestamped JSON transcript or a local speech model is required")
     prefs = settings(style, platform, resolution, framing, brand or {}, speaker_positions or {})
     if type(cleanup) is not bool or type(push_in) is not bool:
@@ -333,9 +338,15 @@ def create_project(source, root, *, transcript=None, model=None, rights=False, s
                  "push_in": push_in,
                  "model_path": str(model) if model else None, "transcript_file": None,
                  "speaker_model_path": str(speaker_model) if speaker_model else None,
-                 "transcription": {}, "status": "queued", "stage": "intake", "progress": 0,
+                 "transcription": {}, "visual_only": visual_only,
+                 "status": "queued", "stage": "intake", "progress": 0,
                  "candidates": [], "ranked": False, "error": None, "runs": []}
-        if transcript is not None:
+        if visual_only:
+            state["transcript_file"] = store_segments(directory, [])
+            state["transcription"] = {"method": "none (visual-only)", "warnings": [
+                "No speech or captions were analyzed. These are captionless suggestions, not verified hooks or complete ideas.",
+                "Watch and listen to every boundary and obtain named editorial and rights approval before delivery."]}
+        elif transcript is not None:
             payload = load_json(Path(transcript).expanduser(), MAX_TRANSCRIPT)
             rows = checked_segments(payload.get("segments") if isinstance(payload, dict) else payload,
                                     info["duration"])
@@ -445,6 +456,11 @@ def edit_project(root, job_id, **updates):
             if rows != previous:
                 state["transcript_file"] = store_segments(directory, rows)
                 state["transcription"]["edited"] = True
+                if rows and state.get("visual_only"):
+                    state["visual_only"] = False
+                    state["transcription"]["method"] = "editor-supplied transcript"
+                    state["transcription"]["warnings"] = [
+                        "Verify the supplied transcript and caption timing against the source audio."]
                 segments_changed = True
                 for clip in state["candidates"]:
                     clip["selection_edited"] = True
@@ -702,7 +718,8 @@ def render_candidate(directory, state, rows, clip):
                         and (other.get("qc") or {}).get("passed")]
         qc = pilot_qc.inspect_export(out, expected_duration=rendered.get("expected_duration", clip["end"] - clip["start"]),
                                      dimensions=rendered["dimensions"], segments=rendered["captions"],
-                                     source_info=state["source"], prior_fingerprints=fingerprints, require_sidecars=True)
+                                     source_info=state["source"], prior_fingerprints=fingerprints, require_sidecars=True,
+                                     allow_no_captions=bool(state.get("visual_only") and not rows))
         distinct = unique_selection(state, rows, clip)
         qc["checks"]["distinct_source_selection"] = distinct
         qc["passed"] = bool(qc["passed"] and distinct)
@@ -749,7 +766,8 @@ def process_project(root, job_id, render_count=None, clip_ids=None, model=None, 
                 progress(stage, percent)
         try:
             housekeep(directory, state)
-            if state["transcript_file"] is None:
+            use_model_for_visual = bool(state.get("visual_only") and model)
+            if state["transcript_file"] is None or use_model_for_visual:
                 checkpoint("transcribing", 5)
                 transcribe_started = time.monotonic()
                 local_model = model or state["model_path"]
@@ -771,13 +789,25 @@ def process_project(root, job_id, render_count=None, clip_ids=None, model=None, 
                     "diarization", "model", "device", "timing", "warnings", "chunk_seconds", "chunks",
                     "cached_chunks") if k in result}
                 state["transcription"]["method"] = "local ASR"
+                if use_model_for_visual:
+                    state["visual_only"] = False
+                    for clip in state["candidates"]:
+                        clip["selection_edited"] = True
+                        clip["preview"] = excerpt(rows, clip["start"], clip["end"])[:300]
+                        approval_reset(clip, True)
                 stats["transcription_wall_seconds"] = round(time.monotonic() - transcribe_started, 3)
             else:
                 rows = load_json(directory / state["transcript_file"])
             if not state["ranked"]:
                 checkpoint("ranking", 25)
                 rank_started = time.monotonic()
-                ranked = pilot_intelligence.rank_candidates(rows, limit=state["limit"], audience=state["audience"])
+                if state.get("visual_only"):
+                    checkpoint("analyzing local visual and audio signals", 25)
+                    ranked = clipops_scene_review.visual_candidates(project_source(directory, state),
+                                      state["source"]["duration"], limit=state["limit"])
+                    project_source(directory, state)
+                else:
+                    ranked = pilot_intelligence.rank_candidates(rows, limit=state["limit"], audience=state["audience"])
                 state["candidates"] = [{**item, "id": f"c{idx:02d}", "review": "pending", "editor": "",
                                         "approval": None, "rendered": False, "qc": None}
                                        for idx, item in enumerate(ranked, 1)]
@@ -864,6 +894,8 @@ def cli(argv=None):
     inputs = run.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--transcript", type=Path)
     inputs.add_argument("--model", type=Path)
+    inputs.add_argument("--visual-only", action="store_true",
+                        help="Suggest captionless moments from local visual changes and quiet audio pauses; editorial review is required")
     run.add_argument("--language", default=None)
     run.add_argument("--name")
     run.add_argument("--rights-confirmed", action="store_true")
@@ -917,7 +949,7 @@ def cli(argv=None):
         if opts.command == "run":
             job = create_project(
                 opts.source, opts.root, transcript=opts.transcript, model=opts.model, rights=opts.rights_confirmed,
-                reference=opts.reference,
+                reference=opts.reference, visual_only=opts.visual_only,
                 language=opts.language, name=opts.name, style=opts.style, platform=opts.platform, audience=opts.audience,
                 limit=opts.candidates, render_count=opts.render_count, resolution=opts.resolution,
                 framing=opts.framing, brand=load_json(opts.brand, 8192) if opts.brand else None,
