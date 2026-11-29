@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXTENSIONS = {'.py', '.js', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.yml', '.svg', '.woff2'}
+EXTENSIONS = {'.py', '.js', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.yml', '.svg', '.woff2', '.ps1'}
 ROOT_FILES = {'launch-studio', 'START_CLIPOPS.sh', 'START_CLIPOPS_WINDOWS.ps1',
               'START_CLIPOPS_CLOUD_SHELL.sh', 'START_CLIPOPS_TAILNET.sh', 'START_CLIPOPS_DEVTUNNEL.sh',
               'requirements-pilot.txt', 'requirements-visual-optional.txt', 'README.md', 'AGENTS.md', 'CONTEXT.md',
@@ -49,6 +49,13 @@ def package(target):
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         raise ValueError('Refusing to overwrite an existing test archive')
+    # The manifest names HEAD, so tracked edits or staged changes must not be
+    # silently packed as though they were that exact commit. Untracked private
+    # files remain excluded by tracked_files().
+    dirty = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'status', '--porcelain=v1', '--untracked-files=no'], text=True)
+    if dirty.strip():
+        raise ValueError('Commit or preserve tracked changes before packaging an exact revision')
     revision = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
     indexed = []
     try:
