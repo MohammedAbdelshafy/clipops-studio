@@ -12,7 +12,7 @@ const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null};
 let noticeTimer;
 
 function clock(seconds) {
@@ -92,7 +92,7 @@ function setNav() {
 }
 function setClip(project, newId) {
   if (state.project?.id !== project.id) {
-    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null;
+    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null;
   }
   state.project = project;
   const preferred = newId || state.clipId;
@@ -177,7 +177,65 @@ function desk() {
   const p = state.project;
   const disabled = p.busy;
   const actions = p.candidates.length ? button('batch','Render batch','dark',disabled) : button('resume',p.status === 'failed' || p.status === 'processing' ? 'Resume processing' : 'Analyze source','dark',disabled);
-  return titleBar(p.name, projectMeta(p), actions) + (p.error ? `<div role="alert" class="error-banner">${escapeText(p.error)}</div>` : '') + progress(p) + `<div class="studio-grid">${monitor()}<section class="panel queue"><div class="panel-head"><h2>Candidates <span class="count">${p.candidates.length}</span></h2><select class="compact" id="filter" aria-label="Filter candidates">${options({all:'All decisions', ...reviews}, state.filter)}</select></div><div class="candidate-list" id="candidates">${candidateRows()}</div></section></div><section class="panel inspector"><div class="tabs" role="group" aria-label="Inspector views">${Object.entries(tabNames).map(([k,v]) => `<button data-tab="${k}" aria-pressed="${k === state.tab}">${v}</button>`).join('')}</div><div class="tab-body" id="tab-body"></div></section>`;
+  return titleBar(p.name, projectMeta(p), actions) + (p.error ? `<div role="alert" class="error-banner">${escapeText(p.error)}</div>` : '') + progress(p) + `<div class="studio-grid">${monitor()}<section class="panel queue"><div class="panel-head"><h2>Candidates <span class="count">${p.candidates.length}</span></h2><select class="compact" id="filter" aria-label="Filter candidates">${options({all:'All decisions', ...reviews}, state.filter)}</select></div><div class="candidate-list" id="candidates">${candidateRows()}</div></section></div><section class="panel timeline-panel" id="timeline-editor" aria-label="Selection timeline">${timeline()}</section><section class="panel inspector"><div class="tabs" role="group" aria-label="Inspector views">${Object.entries(tabNames).map(([k,v]) => `<button data-tab="${k}" aria-pressed="${k === state.tab}">${v}</button>`).join('')}</div><div class="tab-body" id="tab-body"></div></section>`;
+}
+function timingSnapshot(clip) {
+  return {start:Number(clip.start), end:Number(clip.end),
+    remove_ranges:(clip.remove_ranges || []).map(pair => pair.map(Number)),
+    punch_ins:(clip.punch_ins || []).map(item => ({start:Number(item.start),end:Number(item.end),scale:Number(item.scale)}))};
+}
+function timingKey(projectId, clipId) { return projectId + ':' + clipId; }
+function timingHistory(projectId, clipId) {
+  const key = timingKey(projectId,clipId);
+  return state.timelineHistory[key] ||= {undo:[],redo:[],expected:null};
+}
+function sameTiming(a,b) { return JSON.stringify(a) === JSON.stringify(b); }
+function timelineRect(clip, start, end, cls, label) {
+  const left = Math.max(Number(clip.start),Number(start));
+  const right = Math.min(Number(clip.end),Number(end));
+  if (!Number.isFinite(left) || !Number.isFinite(right) || left >= right) return '';
+  const span = clip.end - clip.start;
+  const x = 1000 * (left - clip.start) / span, width = 1000 * (right - left) / span;
+  return `<rect x="${x.toFixed(2)}" y="2" width="${width.toFixed(2)}" height="20" class="${cls}"><title>${escapeText(label)}</title></rect>`;
+}
+function timeline() {
+  const c = current(), p = state.project;
+  if (!c) return empty('No selection timeline','Select a candidate to inspect its source timing.');
+  const h = timingHistory(p.id,c.id), draft = state.cutDraft || {};
+  const cues = (p.segments || []).filter(s => s.start < c.end && s.end > c.start);
+  const rendered = Boolean(c.rendered && !state.sourceView);
+  const removals = (c.remove_ranges || []).map(([a,b]) => timelineRect(c,a,b,'timeline-cut',`Removed ${a}–${b} seconds`)).join('');
+  const captions = cues.slice(0,400).map(s => timelineRect(c,s.start,s.end,'timeline-caption',`${s.start}–${s.end}: ${s.text}`)).join('');
+  const zooms = (c.punch_ins || []).map(z => timelineRect(c,z.start,z.end,'timeline-zoom',`${z.scale}× zoom, ${z.start}–${z.end} seconds`)).join('');
+  const lane = (name, contents) => `<div class="timeline-row"><span>${name}</span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="24" rx="3" class="timeline-base"/>${contents}</svg></div>`;
+  return `<div class="timeline-head"><div><h2>Selection timeline</h2><p class="hint">Source seconds · ${Number(c.start).toFixed(3)}–${Number(c.end).toFixed(3)}</p></div><div class="actions">${button('timing-undo','Undo timing','',p.busy || !h.undo.length)}${button('timing-redo','Redo timing','',p.busy || !h.redo.length)}</div></div>
+    <div class="timeline-tracks" role="img" aria-label="Video and audio selection with ${c.remove_ranges?.length || 0} removed intervals, ${cues.length} caption cues and ${c.punch_ins?.length || 0} punch-in${c.punch_ins?.length === 1 ? '' : 's'}">
+      ${lane('Video + audio',`<rect x="0" y="2" width="1000" height="20" class="timeline-media"/>${removals}`)}
+      ${lane('Captions',captions)}${lane('Punch-ins',zooms)}
+    </div>
+    ${cues.length > 400 ? '<p class="hint">The first 400 overlapping caption cues are shown.</p>' : ''}
+    <label class="timeline-seek">Seek within selection <input id="timeline-scrub" type="range" min="${Number(c.start)}" max="${Number(c.end)}" step="0.001" value="${Number(c.start)}" aria-label="Seek within source selection" ${rendered ? 'disabled' : ''}><output id="timeline-position">${Number(c.start).toFixed(3)} s</output></label>
+    ${rendered ? '<p class="hint">Choose View source to seek the original selection.</p>' : ''}
+    <form id="timeline-cut-form" class="timeline-cut-form"><div><strong>Remove reviewed interval</strong><p class="hint">Listen first. Removing a source interval closes the gap in the rendered clip.</p></div>
+      <label>Cut start (s)<input name="start" type="number" step="0.001" min="${Number(c.start)}" max="${Number(c.end)}" required value="${escapeText(draft.start ?? '')}"></label>
+      ${button('cut-mark-start','Mark start')}
+      <label>Cut end (s)<input name="end" type="number" step="0.001" min="${Number(c.start)}" max="${Number(c.end)}" required value="${escapeText(draft.end ?? '')}"></label>
+      ${button('cut-mark-end','Mark end')}
+      <button class="button dark" ${p.busy ? 'disabled' : ''}>Remove interval</button>
+    </form><p class="hint timeline-note">Changing clip boundaries clears reviewed cuts and punch-ins. Timing changes require a new render and approval. Undo and redo cover timing in this browser session only.</p>`;
+}
+function drawTimeline() {
+  const target = $('#timeline-editor');
+  if (target) { target.innerHTML = timeline(); syncTimelinePosition(); }
+}
+function syncTimelinePosition() {
+  const c = current(), video = $('#video'), slider = $('#timeline-scrub'), position = $('#timeline-position');
+  if (!c || !video || !slider || !position) return;
+  const rendered = Boolean(c.rendered && !state.sourceView);
+  const sourceTime = rendered ? mapPlayhead(c,video.currentTime,true) : video.currentTime;
+  if (!Number.isFinite(sourceTime)) return;
+  slider.value = sourceTime;
+  position.textContent = sourceTime.toFixed(3) + ' s';
 }
 function details() {
   const c = current();
@@ -392,6 +450,7 @@ function bindVideo(requestedTime=null, fullSource=false) {
     if (video.currentTime > end && !video.paused) { video.pause(); video.currentTime = end; }
     $('#elapsed').textContent = clock(video.currentTime - start);
     slider.value = Math.max(0,video.currentTime - start);
+    syncTimelinePosition();
   };
   video.onplay = toggle; video.onpause = toggle; video.onended = toggle;
   play.onclick = () => {
@@ -635,8 +694,68 @@ async function cutDialog() {
   const rows = suggestions.map((cut, i) => `<div class="cut-suggestion"><span><b>${cut.start.toFixed(3)} – ${cut.end.toFixed(3)} s</b><br><small>${escapeText(cut.reason)}</small></span><button class="button" type="button" data-cut-append="${i}" data-start="${cut.start}" data-end="${cut.end}">Add interval</button></div>`).join('');
   openDialog('Review cuts', `<form id="cuts-form"><p class="hint">Listen at each interval before applying it. Keep breaths or pauses that carry meaning.</p>${rows || '<p class="hint">No pauses or isolated filler were suggested in this selection.</p>'}${formField('Reviewed source intervals', `<textarea name="cuts" rows="4" placeholder="12.400, 13.200">${escapeText(ranges)}</textarea><small class="hint">Enter one start, end pair per line, in source seconds. A blank list keeps the entire selection.</small>`)}<div class="form-footer"><button class="button primary">Save reviewed cuts</button></div></form>`);
 }
+async function ensureCurrentTiming(projectId, clipId, expected) {
+  const latest = await api(`/api/projects/${projectId}`);
+  const clip = latest.candidates.find(item => item.id === clipId);
+  if (!clip || !sameTiming(timingSnapshot(clip),expected)) {
+    delete state.timelineHistory[timingKey(projectId,clipId)];
+    if (state.project?.id === projectId) { setClip(latest); draw(); }
+    throw new Error('Clip timing changed elsewhere. The latest selection is shown; review it before editing.');
+  }
+  if (state.project?.id !== projectId || state.clipId !== clipId) throw new Error('The selected clip changed. Review it before editing.');
+}
 async function editRequest(data, message) {
-  await api(projectUrl('edit'), data); if ($('#dialog').open) closeDialog(); await refresh(); notice(message);
+  const projectId = state.project.id, clipId = data.candidate_id;
+  const timingEdit = clipId === state.clipId && ['start','end','remove_ranges','punch_ins'].some(key => key in data);
+  const before = timingEdit ? timingSnapshot(current()) : null;
+  if (timingEdit) await ensureCurrentTiming(projectId,clipId,before);
+  await api(`/api/projects/${projectId}/edit`, data);
+  if ($('#dialog').open) closeDialog();
+  if (state.project?.id !== projectId) return;
+  await refresh();
+  if (timingEdit && state.project?.id === projectId) {
+    const clip = state.project.candidates.find(item => item.id === clipId);
+    if (clip) {
+      const after = timingSnapshot(clip), history = timingHistory(projectId,clipId);
+      if (!sameTiming(before,after)) {
+        if (history.expected && !sameTiming(history.expected,before)) { history.undo = []; history.redo = []; }
+        history.undo.push(before);
+        if (history.undo.length > 50) history.undo.shift();
+        history.redo = []; history.expected = after;
+        drawTimeline();
+      }
+    }
+  }
+  notice(message);
+}
+async function restoreTiming(direction) {
+  if (state.busy || state.project.busy) return;
+  const projectId = state.project.id, clipId = state.clipId, history = timingHistory(projectId,clipId);
+  const from = direction === 'undo' ? history.undo : history.redo;
+  if (!from.length) return;
+  state.busy = true;
+  try {
+    const before = timingSnapshot(current());
+    if (!sameTiming(history.expected,before)) {
+      delete state.timelineHistory[timingKey(projectId,clipId)]; drawTimeline();
+      throw new Error('Clip timing changed. Earlier timing history was cleared.');
+    }
+    await ensureCurrentTiming(projectId,clipId,before);
+    const target = from[from.length - 1];
+    await api(`/api/projects/${projectId}/edit`,{candidate_id:clipId,...target});
+    if (state.project?.id !== projectId) return;
+    await refresh();
+    const clip = state.project?.candidates.find(item => item.id === clipId);
+    if (!clip || !sameTiming(timingSnapshot(clip),target)) {
+      delete state.timelineHistory[timingKey(projectId,clipId)]; drawTimeline();
+      throw new Error('Timing history no longer matches the saved selection.');
+    }
+    from.pop();
+    const to = direction === 'undo' ? history.redo : history.undo;
+    to.push(before); history.expected = timingSnapshot(clip);
+    state.cutDraft = null; drawTimeline();
+    notice(`${direction === 'undo' ? 'Undid' : 'Redid'} timing. Rerender and review before delivery.`);
+  } finally { state.busy = false; }
 }
 async function renderRequest(ids=null) {
   await api(projectUrl('render'), {render_count:ids?.length || 5, clip_ids:ids});
@@ -647,6 +766,13 @@ async function onSubmit(form, submitter) {
   switch (form.id) {
     case 'import-form': return upload(form);
     case 'details-form': return editRequest({candidate_id:current().id,title:data.title,start:Number(data.start),end:Number(data.end),description:data.description,cta:data.cta},'Clip edits saved.');
+    case 'timeline-cut-form': {
+      const c = current(), start = Number(data.start), end = Number(data.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) throw new Error('Cut end must be after cut start.');
+      const remove_ranges = [...(c.remove_ranges || []).map(pair => pair.slice()), [start,end]].sort((a,b) => a[0] - b[0]);
+      await editRequest({candidate_id:c.id,remove_ranges},'Reviewed interval removed. Rerender before approval.');
+      state.cutDraft = null; drawTimeline(); return;
+    }
     case 'moment-form': {
       state.momentQuery = String(data.query || '');
       state.moments = await api(projectUrl('search-moments'), {query:state.momentQuery});
@@ -709,7 +835,7 @@ document.addEventListener('submit',async event => {
 document.addEventListener('click', async event => {
   const node = event.target.closest('button'); if (!node || node.disabled) return;
   try {
-    if (node.dataset.clip) { state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
+    if (node.dataset.clip) { if (state.clipId !== node.dataset.clip) state.cutDraft = null; state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
     if (node.dataset.tab) { state.tab = node.dataset.tab; drawTab(); return; }
     if (node.dataset.cutAppend !== undefined) {
       const field = $('#cuts-form textarea'), range = node.dataset.start + ', ' + node.dataset.end;
@@ -755,6 +881,18 @@ document.addEventListener('click', async event => {
       case 'batch': batchDialog(); break;
       case 'cut-dialog': await cutDialog(); break;
       case 'punch-dialog': punchDialog(); break;
+      case 'timing-undo': case 'timing-redo':
+        await restoreTiming(node.dataset.action === 'timing-undo' ? 'undo' : 'redo'); break;
+      case 'cut-mark-start': case 'cut-mark-end': {
+        const video = $('#video'), c = current();
+        if (!video || video.readyState < 1 || video.seeking) throw new Error('Wait for the video to finish seeking before marking a cut.');
+        const sourceTime = c.rendered && !state.sourceView ? mapPlayhead(c,video.currentTime,true) : video.currentTime;
+        const field = node.dataset.action === 'cut-mark-start' ? 'start' : 'end';
+        const value = sourceTime.toFixed(3);
+        state.cutDraft ||= {}; state.cutDraft[field] = value;
+        $('#timeline-cut-form').elements.namedItem(field).value = value;
+        break;
+      }
       case 'moment-seek': {
         const m = state.moments?.matches?.[Number(node.dataset.moment)];
         if (!m) throw new Error('Source moment is no longer available. Search again.');
@@ -811,6 +949,10 @@ document.addEventListener('click', async event => {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && $('#video')) $('#video').controls = false; });
 document.addEventListener('input', event => {
   if (event.target.id === 'search') { state.query = event.target.value; state.page = 0; $('#transcript-list').innerHTML = transcriptList(); }
+  if (event.target.id === 'timeline-scrub') $('#video').currentTime = Number(event.target.value);
+  if (event.target.form?.id === 'timeline-cut-form' && ['start','end'].includes(event.target.name)) {
+    state.cutDraft ||= {}; state.cutDraft[event.target.name] = event.target.value;
+  }
 });
 document.addEventListener('change', event => {
   if (event.target.id === 'filter') { state.filter = event.target.value; $('#candidates').innerHTML = candidateRows(); }

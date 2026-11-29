@@ -59,7 +59,6 @@
 @media(max-width:640px){.library-hero{display:block;padding:27px 23px}.library-hero h2{max-width:22ch;font-size:30px}.hero-reels{display:none}.cinema-stage{padding:10px 12px}.cinema-stage>.screen{height:clamp(220px,53vh,340px);min-height:200px}.monitor-actions .ambient-switch{margin-right:0}}
 @media(prefers-reduced-motion:reduce){.library-hero:before,.cinema-stage:before,.reel-card.reel-center{animation:none!important}.cinema-stage>.ambient-preview{display:none!important}}
 
-
 /* ClipOps dimensional editing UI — no external visual assets, no video/frame transforms. */
 .skill-evidence{margin-top:14px;padding:15px 16px;border:1px solid #cadbc0;border-left:4px solid #6e9f53;border-radius:10px;background:linear-gradient(155deg,#f9fcf5,#edf6e8)}
 .skill-evidence h3{font-size:15px}
@@ -93,3 +92,19 @@ html.depth-on .monitor:hover{box-shadow:0 28px 58px #0b211e24}
 @media(hover:none),(pointer:coarse),(prefers-reduced-motion:reduce){
   html.depth-on .hero-reels,html.depth-on .reel-card,html.depth-on .library-table .list-row{animation:none!important;transition:none!important;transform:none!important}
 }
+
+.timeline-panel{margin-top:17px;padding:18px 19px}
+.timeline-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.timeline-head .hint{margin-top:4px}
+.timeline-tracks{display:grid;gap:5px;margin:16px 0 10px}
+.timeline-row{display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;gap:9px}
+.timeline-row span{font-size:11px;font-weight:600;color:var(--muted)}
+.timeline-row svg{display:block;width:100%;height:24px;overflow:hidden;border-radius:4px}
+.timeline-base{fill:#edf0ec}.timeline-media{fill:#80a96e}.timeline-cut{fill:#bd6556}.timeline-caption{fill:#7898b6}.timeline-zoom{fill:#a58abd}
+.timeline-seek{display:flex;align-items:center;gap:9px;font-size:11px;color:var(--muted);font-weight:600}
+.timeline-seek input{flex:1;min-width:40px;accent-color:#628850}.timeline-seek output{min-width:65px;text-align:right;font-variant-numeric:tabular-nums}
+.timeline-cut-form{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}
+.timeline-cut-form>div{flex:1 1 220px}.timeline-cut-form>div strong{font-size:12px}.timeline-cut-form label{display:grid;gap:5px;font-size:11px;font-weight:600;color:var(--muted)}
+.timeline-cut-form input{width:100px;max-width:100%;min-height:36px;padding:7px;border:1px solid #cbd2c8;border-radius:6px}
+.timeline-note{margin-top:12px}
+@media(max-width:640px){.timeline-panel{margin-top:12px;padding:14px}.timeline-row{grid-template-columns:75px minmax(0,1fr);gap:6px}.timeline-cut-form>div{flex-basis:100%}.timeline-seek{flex-wrap:wrap}.timeline-seek input{min-width:100px}}
