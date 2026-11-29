@@ -57,10 +57,88 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(expected.exception.status, 410)
         expiring.begin("c"*32, 8, self.spec)
         self.assertFalse((expiring.location / self.key).exists())
+        # Cleanup must also work when old and new IDs share a lease shard.
+        expiring.begin("c"*2 + "d"*30, 8, self.spec)
+        self.assertFalse((expiring.location / ("c"*32)).exists())
         with patch("studio_uploads.shutil.disk_usage", return_value=Mock(free=100)):
             with self.assertRaises(UploadError) as expected:
                 self.store.begin("d"*32, 8, self.spec)
             self.assertEqual(expected.exception.status, 507)
+
+    def test_cancel_cannot_remove_an_active_chunk(self):
+        self.store.begin(self.key, 4, self.spec)
+        started, release = threading.Event(), threading.Event()
+        failures = []
+
+        class PausedStream(BytesIO):
+            def read(self, size=-1):
+                started.set()
+                if not release.wait(5):
+                    raise TimeoutError("Chunk was not released")
+                return super().read(size)
+
+        def append():
+            try:
+                self.store.append(self.key, 0, 4, sha256(b"data").digest(), PausedStream(b"data"))
+            except Exception as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=append)
+        worker.start()
+        try:
+            self.assertTrue(started.wait(5), "Chunk did not start")
+            with self.assertRaises(UploadError) as expected:
+                self.store.cancel(self.key)
+            self.assertEqual(expected.exception.status, 409)
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(self.store.inspect(self.key)["offset"], 4)
+        self.assertEqual((self.store.path(self.key) / "sample.mp4").read_bytes(), b"data")
+        self.store.cancel(self.key)
+        with self.assertRaises(UploadError) as expected:
+            self.store.inspect(self.key)
+        self.assertEqual(expected.exception.status, 404)
+
+    def test_cancel_cannot_interrupt_import_or_cancel_completed_upload(self):
+        self.store.begin(self.key, 4, self.spec)
+        self.store.append(self.key, 0, 4, sha256(b"data").digest(), BytesIO(b"data"))
+        started, release = threading.Event(), threading.Event()
+        failures = []
+
+        def create(_media, _work, _metadata):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("Import was not released")
+            project = self.root / self.key
+            project.mkdir()
+            (project / "project.json").write_text("{}")
+
+        def finish():
+            try:
+                self.store.finish(self.key, self.root, create)
+            except Exception as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=finish)
+        worker.start()
+        try:
+            self.assertTrue(started.wait(5), "Import did not start")
+            with self.assertRaises(UploadError) as expected:
+                self.store.cancel(self.key)
+            self.assertEqual(expected.exception.status, 409)
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertTrue(self.store.inspect(self.key)["done"])
+        with self.assertRaises(UploadError) as expected:
+            self.store.cancel(self.key)
+        self.assertEqual(expected.exception.status, 409)
+        self.assertTrue((self.root / self.key / "project.json").exists())
 
     def test_idempotent_import_after_lost_response(self):
         self.store.begin(self.key, 4, self.spec)
