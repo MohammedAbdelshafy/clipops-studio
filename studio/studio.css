@@ -108,3 +108,14 @@ html.depth-on .monitor:hover{box-shadow:0 28px 58px #0b211e24}
 .timeline-cut-form input{width:100px;max-width:100%;min-height:36px;padding:7px;border:1px solid #cbd2c8;border-radius:6px}
 .timeline-note{margin-top:12px}
 @media(max-width:640px){.timeline-panel{margin-top:12px;padding:14px}.timeline-row{grid-template-columns:75px minmax(0,1fr);gap:6px}.timeline-cut-form>div{flex-basis:100%}.timeline-seek{flex-wrap:wrap}.timeline-seek input{min-width:100px}}
+
+.cue-actions{display:flex;align-items:flex-end;flex-direction:column;gap:7px;white-space:nowrap}
+.cue-actions small{font-size:10px;color:var(--muted)}
+.caption-notice{padding:10px 12px;border-radius:7px;background:#fff4df;color:#634719;font-size:12px;line-height:1.5}
+.caption-review-list{display:grid;gap:8px;padding:13px;border:1px solid var(--line);border-radius:8px;background:#f9fbf7}
+.caption-review-list ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.caption-review-list li{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;font-size:12px;line-height:1.5}
+.caption-review-list li span:nth-child(2){flex:1 1 220px;overflow-wrap:anywhere}
+#caption-review-form{display:grid;gap:12px}
+#caption-review-form .caption-review-text{font-size:16px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+#caption-review-source{width:100%;max-height:220px;background:#0a1114;border-radius:7px}

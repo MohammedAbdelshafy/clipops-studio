@@ -114,6 +114,28 @@ def wait_for_upload_and_project(page, ctx, url, upload_id, source, chunk_bytes, 
         f'({last_offset}/{total} bytes); last stage: {last_stage!r}')
 
 
+def review_pending_captions(page):
+    """Exercise one named attestation per visible source cue."""
+    pending = page.locator('.caption-review-list [data-review-cue]')
+    assert pending.count() > 0, 'The fixture must require individual cue review'
+    while pending.count():
+        cue_index = pending.first.get_attribute('data-review-cue')
+        pending.first.click()
+        dialog = page.locator('#caption-review-form')
+        expect(dialog).to_be_visible()
+        assert dialog.locator('.caption-review-text').inner_text().strip()
+        expect(dialog.locator('#caption-review-source')).to_be_visible()
+        dialog.locator('[name="reviewer"]').fill('Fixture reviewer')
+        # HTML validation must not record an unchecked attestation.
+        dialog.get_by_role('button',name='Mark caption reviewed').click()
+        expect(dialog).to_be_visible()
+        assert not dialog.evaluate('form => form.checkValidity()')
+        dialog.locator('[name="heard"]').check()
+        dialog.get_by_role('button',name='Mark caption reviewed').click()
+        expect(page.get_by_role('status').last).to_have_text('Caption review recorded.')
+        expect(page.locator(f'.caption-review-list [data-review-cue="{cue_index}"]')).to_have_count(0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fixtures', required=True, type=Path)
@@ -162,6 +184,7 @@ def main():
             page.get_by_role('button',name='Close dialog').click()
             page.get_by_role('button',name='Import project').first.click()
             form = page.locator('#import-form')
+            expect(form.locator('[name="visual_only"]')).not_to_be_checked()
             form.locator('[name="name"]').fill('The editing room')
             form.locator('[name="video"]').set_input_files(str(args.fixtures/'studio.mp4'))
             form.locator('[name="transcript"]').set_input_files(str(args.fixtures/'studio.json'))
@@ -337,11 +360,31 @@ def main():
             expect(page.get_by_role('status').last).to_have_text('Editor assigned.')
             review.get_by_role('button',name='Reject clip').click()
             expect(page.locator('.review-block .badge').first).to_have_text('Rejected')
+            # Each uncertain cue must be reviewed independently against the
+            # source before the clip-level rights/approval action can proceed.
+            expect(review.get_by_role('button',name='Approve for delivery')).to_be_disabled()
+            review_pending_captions(page)
+            expect(review.get_by_role('button',name='Approve for delivery')).to_be_enabled()
             review.get_by_role('button',name='Approve for delivery').click()
             expect(page.get_by_role('status').last).to_contain_text('Confirm editorial review')
             review.locator('[name="rights"]').check()
             review.get_by_role('button',name='Approve for delivery').click()
             expect(page.locator('.review-block .badge').first).to_have_text('Approved')
+            # Simulate a project approved by an earlier version with no saved
+            # cue reviews. Downloads must not appear until cues are reviewed.
+            directory = pilot.project_dir(Path(tmp), job)
+            old_state = pilot.load_json(directory / pilot.PROJECT_FILE)
+            old_state.pop('caption_reviews', None)
+            pilot.save_state(directory, old_state)
+            page.reload()
+            page.get_by_role('link',name='Export center').click()
+            expect(page.get_by_text('1 previously approved clip needs caption review before delivery.', exact=False)).to_be_visible()
+            expect(page.get_by_role('link',name='MP4')).to_have_count(0)
+            expect(page.get_by_role('link',name='Download approved batch ZIP')).to_have_count(0)
+            page.get_by_role('link',name='Review desk',exact=True).click()
+            page.get_by_role('button',name='Review & delivery').click()
+            expect(page.get_by_text('Approval requires caption review')).to_be_visible()
+            review_pending_captions(page)
             page.get_by_role('link',name='Export center').click()
             expect(page.get_by_role('heading',name='Approved clips')).to_be_visible()
             for kind, label in [('export','MP4'),('srt','SRT'),('vtt','VTT')]:
@@ -359,7 +402,7 @@ def main():
                 assert all('input' not in name.lower() for name in files)
             print('Approval-verified MP4/SRT/VTT batch ZIP passed',flush=True)
             print('Rejected preapproval export, attribution, rejection, rights gate and three approved downloads passed',flush=True)
-            page.get_by_role('link',name='Review desk').click()
+            page.get_by_role('link',name='Review desk',exact=True).click()
             page.set_viewport_size({'width':390,'height':844})
             expect(page.get_by_role('heading',name='The editing room',exact=True)).to_be_visible()
             expect(page.locator('.ambient-preview')).to_have_count(0)
