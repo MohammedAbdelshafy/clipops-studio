@@ -69,6 +69,8 @@ Approval applies to the rendered revision, as reviewed by a human. Review story 
 
 On interruption use the same job ID with `resume`; completed bundles and ASR chunks are reused. A worker holds a nonblocking per-workspace processing lock. Per-project mutations are locked separately. For a failed QC result, inspect the report and revise the selection or settings before rendering again. Deliberate freeze frames or silence may need a different source range for the pilot gate.
 
+Close older Studio and CLI processes before using this version: older builds do not share its project deletion locks. Tiny per-project lease files remain in the private workspace root after deletion so concurrent processes cannot accidentally acquire different locks; do not remove those files while ClipOps is running.
+
 ## Rendering and delivery
 
 - Export presets include Shorts, Reels, TikTok, square, and landscape. The runner produces H.264/AAC MP4 at 720p, 1080p, or source-supported 2160p. Review every alternate aspect ratio. Native source detail and safety margins depend on the footage and current platform UI.

@@ -83,13 +83,41 @@ def project_dir(root, job_id):
     return path
 
 
+def _project_lease_name(job_id):
+    if not isinstance(job_id, str) or not PROJECT_ID.fullmatch(job_id):
+        raise ValueError("Invalid project ID")
+    # Keep the lease outside the project so a Windows directory rename does
+    # not require releasing the lock that coordinates the rename.
+    return ".project-worker-" + job_id
+
+
 @contextmanager
 def lock(directory, filename, *, wait=False):
     """The OS releases this nonblocking lock even if a worker is killed."""
-    fd = os.open(directory / filename, LEASE_FLAGS, 0o600)
+    directory = Path(directory)
+    identity = None
+    if filename == ".worker":
+        lease = directory.parent / _project_lease_name(directory.name)
+        try:
+            previous = directory.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            raise FileNotFoundError("Project was not found") from None
+        if not stat.S_ISDIR(previous.st_mode):
+            raise FileNotFoundError("Project was not found")
+        identity = (previous.st_dev, previous.st_ino)
+    else:
+        lease = directory / filename
+    fd = os.open(lease, LEASE_FLAGS, 0o600)
     try:
         try:
             with _exclusive_lock(fd, wait=wait):
+                if identity is not None:
+                    try:
+                        current = directory.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        raise FileNotFoundError("Project was not found") from None
+                    if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != identity:
+                        raise FileNotFoundError("Project was removed or replaced")
                 yield
         except BlockingIOError as exc:
             raise ValueError("A worker is busy. Retry when the current operation finishes.") from exc
@@ -353,9 +381,12 @@ def create_project(source, root, *, transcript=None, model=None, rights=False, s
             state["transcript_file"] = store_segments(directory, rows)
             state["transcription"] = {"method": "imported", "language": language or "unspecified"}
         save_state(directory, state)
-        # rename refuses to replace an existing populated project, including ID races.
-        directory.rename(root / job_id)
-        sync_directory(root)
+        # Serialize creation with purge and workers for the same stable ID. The
+        # external lease cannot move when a project's directory is renamed.
+        with lock(root, _project_lease_name(job_id)):
+            # rename refuses to replace an existing populated project.
+            directory.rename(root / job_id)
+            sync_directory(root)
     return job_id
 
 
@@ -858,15 +889,17 @@ def purge_project(root, job_id):
     with lock(directory, ".worker"):
         if load_json(directory / PROJECT_FILE).get("id") != job_id:
             raise ValueError("Project receipt does not match its storage directory")
-    # Windows refuses to rename a directory while one of its files is open, so
-    # the lease must be released first. The rename is atomic, so losing a race
-    # against another purge simply means there is nothing left to remove.
-    trash = directory.with_name(".purge-" + uuid4().hex)
-    try:
-        directory.rename(trash)
+        # The lease is held in the private root, allowing the project directory
+        # to be renamed and removed without exposing an unlocked interval.
+        trash = directory.with_name(".purge-" + uuid4().hex)
+        try:
+            directory.rename(trash)
+        except FileNotFoundError:
+            return
+        sync_directory(directory.parent)
+        # Do not report successful deletion if cleanup fails after the rename.
         shutil.rmtree(trash)
-    except FileNotFoundError:
-        return
+        sync_directory(directory.parent)
 
 
 def run_report(project):
