@@ -760,7 +760,8 @@ def render_candidate(directory, state, rows, clip):
         part.rename(directory / name)
         approval_reset(clip, True)
         fields = ("dimensions", "source_dimensions", "upscaled", "framing", "duration", "resolution",
-                  "style", "platform", "warnings", "caption_mode", "framing_reason", "encoder", "audio",
+                  "style", "platform", "warnings", "caption_mode", "framing_reason", "encoder", "encoder_requested",
+                  "encoder_probes", "audio",
                   "retained_source_ranges", "push_in", "punch_ins", "has_audio", "foreground_scale",
                   "framing_applied", "framing_details", "caption_layout", "source_detail")
         clip.update(rendered=True, bundle=name, hashes=hashes, qc=qc,

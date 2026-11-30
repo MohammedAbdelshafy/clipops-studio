@@ -117,9 +117,12 @@ class VisualMediaTests(unittest.TestCase):
         clip_id = state['candidates'][0]['id']
         with self.assertRaises(ValueError):
             pilot.get_media_path(root, job, clip_id, 'export')
+        pilot.edit_project(root, job, encoder='cpu')
         state = pilot.process_project(root, job, clip_ids=[clip_id])
         clip = state['candidates'][0]
         self.assertTrue(clip['rendered'], clip.get('render_error'))
+        self.assertEqual(clip['render']['encoder_requested'], 'cpu')
+        self.assertTrue(clip['render']['encoder_probes'])
         self.assertTrue(clip['qc']['passed'], clip['qc'])
         self.assertTrue(clip['qc']['checks']['caption_intentionally_disabled'])
         self.assertEqual(clip['qc']['evidence']['captions']['count'], 0)
