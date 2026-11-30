@@ -96,6 +96,7 @@ jobs:
           test -x "$(command -v google-chrome)"
           python tools/test_studio_browser.py --chromium "$(command -v google-chrome)" --fixtures /tmp/clipops-fixtures --screenshots /tmp/clipops-browser-evidence
           python tools/test_timeline_browser.py --chromium "$(command -v google-chrome)" --screenshots /tmp/clipops-browser-evidence
+          python tools/test_visual_import_browser.py --chromium "$(command -v google-chrome)"
 
       - name: Keep synthetic browser screenshots for visual review
         if: always()

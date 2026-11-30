@@ -379,28 +379,30 @@ class DeskHandler(BaseHTTPRequestHandler):
             raise RequestError(404, 'Route not found.')
 
     def _file(self, path, kind, clip_id):
-        size = path.stat().st_size
-        start, end = 0, size - 1
-        extra = [('Accept-Ranges', 'bytes')]
-        status = 200
-        if byte_range := self.headers.get('Range'):
-            match = re.fullmatch(r'bytes=(\d{0,16})-(\d{0,16})', byte_range)
-            if match and any(match.groups()):
-                first, last = match.groups()
-                start = int(first) if first else max(0, size - int(last))
-                end = min(int(last), size - 1) if first and last else size - 1
-            if not match or not any(match.groups()) or start > end or start >= size:
-                self._headers(416, 'text/plain', 0, [('Content-Range', f'bytes */{size}')])
-                return
-            status = 206
-            extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
-        if kind in ('export', 'srt', 'vtt', 'bundle'):
-            extra.append(('Content-Disposition', f'attachment; filename="{clip_id}{path.suffix.lower()}"'))
-        media_type = 'application/zip' if kind == 'bundle' else MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')
-        self._headers(status, media_type, max(0, end - start + 1), extra)
-        if self.command == 'HEAD':
-            return
+        # Open before sending success headers so a concurrent project deletion
+        # produces an ordinary error response rather than a truncated 200/206.
         with path.open('rb') as media:
+            size = os.fstat(media.fileno()).st_size
+            start, end = 0, size - 1
+            extra = [('Accept-Ranges', 'bytes')]
+            status = 200
+            if byte_range := self.headers.get('Range'):
+                match = re.fullmatch(r'bytes=(\d{0,16})-(\d{0,16})', byte_range)
+                if match and any(match.groups()):
+                    first, last = match.groups()
+                    start = int(first) if first else max(0, size - int(last))
+                    end = min(int(last), size - 1) if first and last else size - 1
+                if not match or not any(match.groups()) or start > end or start >= size:
+                    self._headers(416, 'text/plain', 0, [('Content-Range', f'bytes */{size}')])
+                    return
+                status = 206
+                extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
+            if kind in ('export', 'srt', 'vtt', 'bundle'):
+                extra.append(('Content-Disposition', f'attachment; filename="{clip_id}{path.suffix.lower()}"'))
+            media_type = 'application/zip' if kind == 'bundle' else MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')
+            self._headers(status, media_type, max(0, end - start + 1), extra)
+            if self.command == 'HEAD':
+                return
             media.seek(start)
             remaining = end - start + 1
             while remaining > 0:
