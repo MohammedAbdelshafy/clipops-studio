@@ -461,11 +461,22 @@ def edit_project(root, job_id, **updates):
     directory = project_dir(root, job_id)
     fields = {"segments", "style", "platform", "brand", "framing", "resolution", "speaker_positions",
               "candidate_id", "title", "description", "cta", "start", "end", "editor", "audience", "rerank",
-              "cleanup", "push_in", "remove_ranges", "punch_ins", "encoder"}
+              "cleanup", "push_in", "remove_ranges", "punch_ins", "encoder", "expected_timing"}
     if set(updates) - fields:
         raise ValueError("Unknown project edit")
     with lock(directory, ".worker"):
         state = load_json(directory / PROJECT_FILE)
+        if "expected_timing" in updates:
+            expected = updates["expected_timing"]
+            if (not isinstance(expected, dict) or set(expected) != {"start", "end", "remove_ranges", "punch_ins"}
+                    or not isinstance(expected["remove_ranges"], list) or not isinstance(expected["punch_ins"], list)):
+                raise ValueError("Invalid expected clip timing")
+            clip_before = candidate(state, updates.get("candidate_id"))
+            actual = {"start": clip_before["start"], "end": clip_before["end"],
+                      "remove_ranges": clip_before.get("remove_ranges", []),
+                      "punch_ins": clip_before.get("punch_ins", [])}
+            if expected != actual:
+                raise ValueError("Clip timing changed elsewhere. Refresh and review it before editing.")
         original = json.dumps(state, sort_keys=True)
         key_settings = ("style", "platform", "resolution", "framing", "brand", "speaker_positions")
         new = settings(*(updates.get(key, state[key]) for key in key_settings))
@@ -539,7 +550,7 @@ def edit_project(root, job_id, **updates):
                         approval_reset(clip, False)
         if json.dumps(state, sort_keys=True) != original:
             entry = {"at": now(), "candidate": updates.get("candidate_id"),
-                     "fields": sorted(updates.keys() - {"candidate_id"})}
+                     "fields": sorted(updates.keys() - {"candidate_id", "expected_timing"})}
             if clip_fields:
                 entry["selection"] = {key: clip[key] for key in ("start", "end", "remove_ranges", "punch_ins") if key in clip}
             state["edits"] = (state.get("edits", []) + [entry])[-100:]

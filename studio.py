@@ -614,7 +614,7 @@ class DeskHandler(BaseHTTPRequestHandler):
             if action == 'edit':
                 allowed = {'segments', 'style', 'platform', 'brand', 'resolution', 'framing', 'candidate_id', 'title',
                            'editor', 'start', 'end', 'description', 'cta', 'remove_ranges', 'cleanup', 'push_in',
-                           'speaker_positions', 'audience', 'punch_ins', 'encoder'}
+                           'speaker_positions', 'audience', 'punch_ins', 'encoder', 'expected_timing'}
                 if not data or set(data) - allowed:
                     raise RequestError(400, 'Unknown or missing editable field.')
                 engine.edit_project(root, project_id, **data)
