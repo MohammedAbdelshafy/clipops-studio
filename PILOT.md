@@ -57,15 +57,26 @@ A job ID prints before processing. Save the JSON output in private storage to re
 ```bash
 .venv/bin/python pilot.py --root "$PWD/out/pilot" resume PROJECT_ID --clips c01 c04 c09
 .venv/bin/python pilot.py --root "$PWD/out/pilot" report PROJECT_ID
+.venv/bin/python pilot.py --root "$PWD/out/pilot" caption-pending PROJECT_ID --clip c01
+# After listening to and checking one displayed cue, repeat for each pending cue:
+.venv/bin/python pilot.py --root "$PWD/out/pilot" review-caption PROJECT_ID CUE_INDEX --cue-key CUE_KEY --reviewer "Reviewer name" --checked-against-audio
 .venv/bin/python pilot.py --root "$PWD/out/pilot" review PROJECT_ID c01 approved --editor "Reviewer name" --rights-confirmed
 .venv/bin/python pilot.py --root "$PWD/out/pilot" export PROJECT_ID c01 /absolute/path/to/new-delivery-folder
 ```
 
 The CLI also supports `suggest-cuts PROJECT_ID c01` and `edit PROJECT_ID settings.json`. To remove one reviewed interval, the settings file can contain `{"candidate_id":"c01","remove_ranges":[[12.4,13.2]]}` with source-relative seconds. Render that candidate again to preview the result.
 
+For footage without a transcript or installed model, `run SOURCE --visual-only --rights-confirmed --render-count 0` or the Studio import form's **Analyze without a transcript** option offers an explicit captionless mode. It samples local frame changes and quiet audio pauses to suggest windows; it does not understand the speech or establish that a hook and ending make sense. Listen to and adjust every candidate. Renders contain no invented captions, and delivery still requires the named reviewer and rights confirmation. Add a timed transcript through `edit` or resume with `--model` to return to captioned rendering; changes invalidate existing approvals. This mode currently requires an audio stream.
+
 Approval applies to the rendered revision, as reviewed by a human. Review story completeness, claims, audible meaning, A/V sync by eye/ear, crop and faces, line breaks, bilingual captions, and platform UI overlap. Automated checks cover the encoded streams, alignment tolerance, duration, decoded frames, measured audio peaks, black/freeze intervals, caption timing/layout, source bounds and duplicate evidence. See the [editor benchmark and pilot rubric](docs/EDITOR_BENCHMARK.md) for hands-on review criteria.
 
+Caption confidence is not reliable enough to skip human review: the desk conservatively flags every imported or recognized cue. Each cue intersecting a retained part of the clip needs a named, individual review against the source audio before clip approval and delivery. A cue edit changes its fingerprint and requires that cue to be reviewed again. Existing clip approvals made by older builds also need current cue reviews before download. Intentionally captionless visual-only projects have no caption cues to review, but still require exact-render editorial and rights approval.
+
 On interruption use the same job ID with `resume`; completed bundles and ASR chunks are reused. A worker holds a nonblocking per-workspace processing lock. Per-project mutations are locked separately. For a failed QC result, inspect the report and revise the selection or settings before rendering again. Deliberate freeze frames or silence may need a different source range for the pilot gate.
+
+Close older Studio and CLI processes before using this version: older builds do not share its project deletion locks. Tiny per-project lease files remain in the private workspace root after deletion so concurrent processes cannot accidentally acquire different locks; do not remove those files while ClipOps is running.
+
+Close media previews and scene scans before deleting a project. Worker and deletion operations share a stable lease, but independent media readers do not yet hold a shared lifetime lease; Windows can refuse removal while another process has a file open.
 
 ## Rendering and delivery
 
@@ -75,6 +86,7 @@ On interruption use the same job ID with `resume`; completed bundles and ASR chu
 - The renderer API accepts local rights-confirmed logos, B-roll and low-gain WAV accents. Its default preserves the source delivery rhythm. Studio exposes timing, captions, reviewed cuts, brand, preset, cleanup and framing controls.
 - To mix a reviewed WAV bed through `pilot_edit.render`, pass `music={"path": local_wav, "gain_db": -27, "rights_confirmed": True}`. The voice lowers the bed during speech. Listen to the finished blend at normal volume.
 - The score is a ranking signal across the supplied transcript. It uses timing, hook/completeness and recurring topic evidence. Copy suggestions remain editable and require verification. The product scorecard is evaluated with suitable footage and named reviewers.
+- Auto encoding uses the CPU. Explicit QSV or NVENC choices first probe the device and compare a bounded synthetic 720p encode with CPU; both timings are recorded and failures fall back to CPU. The cached synthetic comparison excludes editing effects and does not establish final quality: benchmark representative footage and inspect output on the actual workstation before relying on hardware encoding.
 
 ## Operations and release bounds
 

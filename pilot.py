@@ -5,14 +5,13 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
+from clipops_compat import LEASE_FLAGS, NOFOLLOW, NONBLOCK, is_private_path, replace_file, resource, serialised, shared_read, sync_directory as _sync_directory, exclusive as _exclusive_lock
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
-import resource
 import shutil
 import stat
 import subprocess
@@ -22,8 +21,10 @@ import time
 from uuid import uuid4
 
 import pilot_edit
+import pilot_caption_review
 import pilot_intelligence
 import pilot_qc
+import clipops_scene_review
 
 MAX_MEDIA = pilot_qc.MAX_SOURCE_BYTES
 MAX_TRANSCRIPT = 24 * 1024**2
@@ -69,7 +70,7 @@ def private_root(root):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink() or not path.is_dir():
         raise ValueError("Choose a private local directory for project storage")
-    if path.stat().st_mode & 0o077:
+    if not is_private_path(path, directory=True):
         raise ValueError("Project storage must be private to your OS account (chmod 700)")
     return path.resolve()
 
@@ -83,50 +84,82 @@ def project_dir(root, job_id):
     return path
 
 
+def _project_lease_name(job_id):
+    if not isinstance(job_id, str) or not PROJECT_ID.fullmatch(job_id):
+        raise ValueError("Invalid project ID")
+    # Keep the lease outside the project so a Windows directory rename does
+    # not require releasing the lock that coordinates the rename.
+    return ".project-worker-" + job_id
+
+
 @contextmanager
 def lock(directory, filename, *, wait=False):
     """The OS releases this nonblocking lock even if a worker is killed."""
-    fd = os.open(directory / filename, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    directory = Path(directory)
+    identity = None
+    if filename == ".worker":
+        lease = directory.parent / _project_lease_name(directory.name)
+        try:
+            previous = directory.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            raise FileNotFoundError("Project was not found") from None
+        if not stat.S_ISDIR(previous.st_mode):
+            raise FileNotFoundError("Project was not found")
+        identity = (previous.st_dev, previous.st_ino)
+    else:
+        lease = directory / filename
+    fd = os.open(lease, LEASE_FLAGS, 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with _exclusive_lock(fd, wait=wait):
+                if identity is not None:
+                    try:
+                        current = directory.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        raise FileNotFoundError("Project was not found") from None
+                    if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != identity:
+                        raise FileNotFoundError("Project was removed or replaced")
+                yield
         except BlockingIOError as exc:
             raise ValueError("A worker is busy. Retry when the current operation finishes.") from exc
-        yield
     finally:
         os.close(fd)
 
 
 def save_json(path, data):
-    with tempfile.NamedTemporaryFile("w", encoding="utf8", dir=path.parent, delete=False) as file:
-        tmp = Path(file.name)
+    with serialised(path):
+        with tempfile.NamedTemporaryFile("w", encoding="utf8", dir=path.parent, delete=False) as file:
+            tmp = Path(file.name)
+            try:
+                json.dump(data, file, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                file.flush()
+                os.fsync(file.fileno())
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
         try:
-            json.dump(data, file, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            file.flush()
-            os.fsync(file.fileno())
-        except BaseException:
+            replace_file(tmp, path)
+            sync_directory(path.parent)
+        finally:
             tmp.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(tmp, path)
-        sync_directory(path.parent)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    _sync_directory(path)
 
 
 def load_json(path, maximum=None):
-    if not path.is_file() or path.is_symlink() or (maximum and path.stat().st_size > maximum):
-        raise ValueError("Missing or oversized local JSON file")
-    with path.open(encoding="utf-8-sig") as stream:
-        return json.load(stream)
+    with serialised(path):
+        # Stat the open handle, not the path: Windows replacement may briefly make
+        # a path lookup fail while existing readers can still hold an older version.
+        try:
+            with shared_read(path) as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or (maximum and info.st_size > maximum) or path.is_symlink():
+                    raise ValueError("Missing or oversized local JSON file")
+                return json.load(stream)
+        except FileNotFoundError as exc:
+            raise ValueError("Missing or oversized local JSON file") from exc
 
 
 def save_state(directory, state):
@@ -164,7 +197,7 @@ def copy_media(source, dest):
 
 
 def file_identity(path):
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_RDONLY | NOFOLLOW | NONBLOCK
     fd = os.open(path, flags)
     try:
         info = os.fstat(fd)
@@ -263,10 +296,14 @@ def create_project(source, root, *, transcript=None, model=None, rights=False, s
                    platform="shorts", audience="general", limit=24, render_count=5, language=None,
                    name=None, job_id=None, resolution=1080, framing="contain", brand=None,
                    speaker_positions=None, speaker_tracks=None, speaker_model=None, cleanup=False, push_in=False,
-                   reference=False, staged_upload=False):
+                   reference=False, staged_upload=False, visual_only=False):
     if rights is not True:
         raise ValueError("Confirm processing rights for this source before intake")
-    if transcript is None and model is None:
+    if type(visual_only) is not bool:
+        raise ValueError("Visual-only analysis must be true or false")
+    if visual_only and (transcript is not None or model is not None or speaker_tracks or speaker_model):
+        raise ValueError("Visual-only analysis cannot be combined with transcript or speech-model options")
+    if not visual_only and transcript is None and model is None:
         raise ValueError("A timestamped JSON transcript or a local speech model is required")
     prefs = settings(style, platform, resolution, framing, brand or {}, speaker_positions or {})
     if type(cleanup) is not bool or type(push_in) is not bool:
@@ -330,18 +367,27 @@ def create_project(source, root, *, transcript=None, model=None, rights=False, s
                  "push_in": push_in,
                  "model_path": str(model) if model else None, "transcript_file": None,
                  "speaker_model_path": str(speaker_model) if speaker_model else None,
-                 "transcription": {}, "status": "queued", "stage": "intake", "progress": 0,
+                 "transcription": {}, "visual_only": visual_only,
+                 "status": "queued", "stage": "intake", "progress": 0,
                  "candidates": [], "ranked": False, "error": None, "runs": []}
-        if transcript is not None:
+        if visual_only:
+            state["transcript_file"] = store_segments(directory, [])
+            state["transcription"] = {"method": "none (visual-only)", "warnings": [
+                "No speech or captions were analyzed. These are captionless suggestions, not verified hooks or complete ideas.",
+                "Watch and listen to every boundary and obtain named editorial and rights approval before delivery."]}
+        elif transcript is not None:
             payload = load_json(Path(transcript).expanduser(), MAX_TRANSCRIPT)
             rows = checked_segments(payload.get("segments") if isinstance(payload, dict) else payload,
                                     info["duration"])
             state["transcript_file"] = store_segments(directory, rows)
             state["transcription"] = {"method": "imported", "language": language or "unspecified"}
         save_state(directory, state)
-        # rename refuses to replace an existing populated project, including ID races.
-        directory.rename(root / job_id)
-        sync_directory(root)
+        # Serialize creation with purge and workers for the same stable ID. The
+        # external lease cannot move when a project's directory is renamed.
+        with lock(root, _project_lease_name(job_id)):
+            # rename refuses to replace an existing populated project.
+            directory.rename(root / job_id)
+            sync_directory(root)
     return job_id
 
 
@@ -415,11 +461,22 @@ def edit_project(root, job_id, **updates):
     directory = project_dir(root, job_id)
     fields = {"segments", "style", "platform", "brand", "framing", "resolution", "speaker_positions",
               "candidate_id", "title", "description", "cta", "start", "end", "editor", "audience", "rerank",
-              "cleanup", "push_in", "remove_ranges", "punch_ins"}
+              "cleanup", "push_in", "remove_ranges", "punch_ins", "encoder", "expected_timing"}
     if set(updates) - fields:
         raise ValueError("Unknown project edit")
     with lock(directory, ".worker"):
         state = load_json(directory / PROJECT_FILE)
+        if "expected_timing" in updates:
+            expected = updates["expected_timing"]
+            if (not isinstance(expected, dict) or set(expected) != {"start", "end", "remove_ranges", "punch_ins"}
+                    or not isinstance(expected["remove_ranges"], list) or not isinstance(expected["punch_ins"], list)):
+                raise ValueError("Invalid expected clip timing")
+            clip_before = candidate(state, updates.get("candidate_id"))
+            actual = {"start": clip_before["start"], "end": clip_before["end"],
+                      "remove_ranges": clip_before.get("remove_ranges", []),
+                      "punch_ins": clip_before.get("punch_ins", [])}
+            if expected != actual:
+                raise ValueError("Clip timing changed elsewhere. Refresh and review it before editing.")
         original = json.dumps(state, sort_keys=True)
         key_settings = ("style", "platform", "resolution", "framing", "brand", "speaker_positions")
         new = settings(*(updates.get(key, state[key]) for key in key_settings))
@@ -428,6 +485,11 @@ def edit_project(root, job_id, **updates):
             if type(value) is not bool:
                 raise ValueError("Audio cleanup and gentle push-in must be true or false")
             new[key] = value
+        if "encoder" in updates:
+            value = updates["encoder"]
+            if value not in pilot_edit.ENCODERS:
+                raise ValueError("Choose auto, cpu, qsv or nvenc encoder")
+            new["encoder"] = value
         changed = any(state.get(k, False) != value for k, value in new.items())
         state.update(new)
         segments_changed = False
@@ -437,6 +499,11 @@ def edit_project(root, job_id, **updates):
             if rows != previous:
                 state["transcript_file"] = store_segments(directory, rows)
                 state["transcription"]["edited"] = True
+                if rows and state.get("visual_only"):
+                    state["visual_only"] = False
+                    state["transcription"]["method"] = "editor-supplied transcript"
+                    state["transcription"]["warnings"] = [
+                        "Verify the supplied transcript and caption timing against the source audio."]
                 segments_changed = True
                 for clip in state["candidates"]:
                     clip["selection_edited"] = True
@@ -483,7 +550,7 @@ def edit_project(root, job_id, **updates):
                         approval_reset(clip, False)
         if json.dumps(state, sort_keys=True) != original:
             entry = {"at": now(), "candidate": updates.get("candidate_id"),
-                     "fields": sorted(updates.keys() - {"candidate_id"})}
+                     "fields": sorted(updates.keys() - {"candidate_id", "expected_timing"})}
             if clip_fields:
                 entry["selection"] = {key: clip[key] for key in ("start", "end", "remove_ranges", "punch_ins") if key in clip}
             state["edits"] = (state.get("edits", []) + [entry])[-100:]
@@ -502,12 +569,72 @@ def suggest_cuts(root, job_id, clip_id):
     return pilot_edit.suggest_trims(project["segments"], clip["start"], clip["end"])
 
 
+def _pending_clip_captions(directory, state, clip):
+    """Find unreviewed cues that occur in retained source intervals."""
+    filename = state.get("transcript_file")
+    if not filename:
+        raise ValueError("Caption transcript is unavailable; review the current project first")
+    rows = load_json(directory / filename)
+    ranges = pilot_edit._keep_ranges(clip["start"], clip["end"], clip.get("remove_ranges"))
+    return pilot_caption_review.pending(rows, ranges, state.get("caption_reviews", []),
+                                        (state.get("transcription") or {}).get("method"))
+
+
+def caption_pending(root, job_id, clip_id=None):
+    """List current cue fingerprints so an editor can inspect and review each one."""
+    project = get_project(root, job_id)
+    rows = project["segments"]
+    if not rows:
+        return []
+    if clip_id is None:
+        ranges = [(0, project["source"]["duration"])]
+    else:
+        clip = candidate(project, clip_id)
+        ranges = pilot_edit._keep_ranges(clip["start"], clip["end"], clip.get("remove_ranges"))
+    pending = pilot_caption_review.pending(rows, ranges, project.get("caption_reviews", []),
+                                            (project.get("transcription") or {}).get("method"))
+    return [{**item, "text": rows[item["index"]]["text"]} for item in pending]
+
+
+def review_caption(root, job_id, index, expected_key, reviewer):
+    """Record one named action against the exact cue the reviewer inspected."""
+    if not isinstance(expected_key, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_key):
+        raise ValueError("Caption review requires the current cue fingerprint")
+    directory = project_dir(root, job_id)
+    with lock(directory, ".worker"):
+        state = load_json(directory / PROJECT_FILE)
+        filename = state.get("transcript_file")
+        if not filename:
+            raise ValueError("Caption transcript is unavailable")
+        rows = load_json(directory / filename)
+        method = (state.get("transcription") or {}).get("method")
+        if pilot_caption_review.cue_key(rows, index, method) != expected_key:
+            raise ValueError("Caption changed since review; inspect the current cue again")
+        record = pilot_caption_review.record_review(rows, index, reviewer, method)
+        records = state.get("caption_reviews", [])
+        if not isinstance(records, list):
+            raise ValueError("Caption review evidence is invalid")
+        # Keep one current action per index. The cue fingerprint also binds its
+        # text, timing, word metadata and source method, so edits cannot reuse it.
+        records = [item for item in records if not isinstance(item, dict) or item.get("index") != index]
+        state["caption_reviews"] = records + [{**record, "index": index}]
+        save_state(directory, state)
+    return get_project(root, job_id)
+
+
 def approved_media(directory, clip, kind, verify=True):
     if not clip.get("rendered") or not clip.get("bundle"):
         raise ValueError("Render this candidate before preview or delivery")
     if kind != "preview" and (clip["review"] != "approved" or not clip.get("approval") or
                               not clip["approval"].get("rights") or not (clip.get("qc") or {}).get("passed")):
         raise ValueError("Delivery requires passing QC, a named reviewer and confirmed rights")
+    if kind != "preview":
+        state = load_json(directory / PROJECT_FILE)
+        current = candidate(state, clip.get("id"))
+        if any(current.get(key) != clip.get(key) for key in ("review", "approval", "bundle", "hashes")):
+            raise ValueError("Approved clip changed. Inspect the current project before delivery")
+        if _pending_clip_captions(directory, state, current):
+            raise ValueError("Caption review is required for every unreviewed cue in this clip")
     artifact = ARTIFACTS[kind]
     path = directory / clip["bundle"] / artifact
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
@@ -628,6 +755,8 @@ def review_clip(root, job_id, clip_id, decision, editor, rights=False):
         if decision == "approved":
             if rights is not True or not clip.get("rendered") or not (clip.get("qc") or {}).get("passed"):
                 raise ValueError("Approval requires a rendered clip, passing QC and explicit rights confirmation")
+            if _pending_clip_captions(directory, state, clip):
+                raise ValueError("Caption review is required for every unreviewed cue in this clip")
             paths = directory / clip["bundle"]
             if paths.is_symlink():
                 raise ValueError("Render directory changed. Resume and review the new render.")
@@ -688,13 +817,14 @@ def render_candidate(directory, state, rows, clip):
                                      speaker_positions=state["speaker_positions"], cleanup=state.get("cleanup", False),
                                      remove_ranges=clip.get("remove_ranges"),
                                      push_in=state.get("push_in", False) and not clip.get("punch_ins"),
-                                     punch_ins=clip.get("punch_ins"))
+                                     punch_ins=clip.get("punch_ins"), encoder=state.get("encoder", "auto"))
         fingerprints = [(other.get("qc") or {}).get("evidence", {}).get("decoded_media_sha256")
                         for other in state["candidates"] if other is not clip and other["review"] != "rejected"
                         and (other.get("qc") or {}).get("passed")]
         qc = pilot_qc.inspect_export(out, expected_duration=rendered.get("expected_duration", clip["end"] - clip["start"]),
                                      dimensions=rendered["dimensions"], segments=rendered["captions"],
-                                     source_info=state["source"], prior_fingerprints=fingerprints, require_sidecars=True)
+                                     source_info=state["source"], prior_fingerprints=fingerprints, require_sidecars=True,
+                                     allow_no_captions=bool(state.get("visual_only") and not rows))
         distinct = unique_selection(state, rows, clip)
         qc["checks"]["distinct_source_selection"] = distinct
         qc["passed"] = bool(qc["passed"] and distinct)
@@ -704,7 +834,8 @@ def render_candidate(directory, state, rows, clip):
         part.rename(directory / name)
         approval_reset(clip, True)
         fields = ("dimensions", "source_dimensions", "upscaled", "framing", "duration", "resolution",
-                  "style", "platform", "warnings", "caption_mode", "framing_reason", "encoder", "audio",
+                  "style", "platform", "warnings", "caption_mode", "framing_reason", "encoder", "encoder_requested",
+                  "encoder_probes", "audio",
                   "retained_source_ranges", "push_in", "punch_ins", "has_audio", "foreground_scale",
                   "framing_applied", "framing_details", "caption_layout", "source_detail")
         clip.update(rendered=True, bundle=name, hashes=hashes, qc=qc,
@@ -741,7 +872,8 @@ def process_project(root, job_id, render_count=None, clip_ids=None, model=None, 
                 progress(stage, percent)
         try:
             housekeep(directory, state)
-            if state["transcript_file"] is None:
+            use_model_for_visual = bool(state.get("visual_only") and model)
+            if state["transcript_file"] is None or use_model_for_visual:
                 checkpoint("transcribing", 5)
                 transcribe_started = time.monotonic()
                 local_model = model or state["model_path"]
@@ -763,13 +895,25 @@ def process_project(root, job_id, render_count=None, clip_ids=None, model=None, 
                     "diarization", "model", "device", "timing", "warnings", "chunk_seconds", "chunks",
                     "cached_chunks") if k in result}
                 state["transcription"]["method"] = "local ASR"
+                if use_model_for_visual:
+                    state["visual_only"] = False
+                    for clip in state["candidates"]:
+                        clip["selection_edited"] = True
+                        clip["preview"] = excerpt(rows, clip["start"], clip["end"])[:300]
+                        approval_reset(clip, True)
                 stats["transcription_wall_seconds"] = round(time.monotonic() - transcribe_started, 3)
             else:
                 rows = load_json(directory / state["transcript_file"])
             if not state["ranked"]:
                 checkpoint("ranking", 25)
                 rank_started = time.monotonic()
-                ranked = pilot_intelligence.rank_candidates(rows, limit=state["limit"], audience=state["audience"])
+                if state.get("visual_only"):
+                    checkpoint("analyzing local visual and audio signals", 25)
+                    ranked = clipops_scene_review.visual_candidates(project_source(directory, state),
+                                      state["source"]["duration"], limit=state["limit"])
+                    project_source(directory, state)
+                else:
+                    ranked = pilot_intelligence.rank_candidates(rows, limit=state["limit"], audience=state["audience"])
                 state["candidates"] = [{**item, "id": f"c{idx:02d}", "review": "pending", "editor": "",
                                         "approval": None, "rendered": False, "qc": None}
                                        for idx, item in enumerate(ranked, 1)]
@@ -820,9 +964,17 @@ def purge_project(root, job_id):
     with lock(directory, ".worker"):
         if load_json(directory / PROJECT_FILE).get("id") != job_id:
             raise ValueError("Project receipt does not match its storage directory")
+        # The lease is held in the private root, allowing the project directory
+        # to be renamed and removed without exposing an unlocked interval.
         trash = directory.with_name(".purge-" + uuid4().hex)
-        directory.rename(trash)
-    shutil.rmtree(trash)
+        try:
+            directory.rename(trash)
+        except FileNotFoundError:
+            return
+        sync_directory(directory.parent)
+        # Do not report successful deletion if cleanup fails after the rename.
+        shutil.rmtree(trash)
+        sync_directory(directory.parent)
 
 
 def run_report(project):
@@ -850,6 +1002,8 @@ def cli(argv=None):
     inputs = run.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--transcript", type=Path)
     inputs.add_argument("--model", type=Path)
+    inputs.add_argument("--visual-only", action="store_true",
+                        help="Suggest captionless moments from local visual changes and quiet audio pauses; editorial review is required")
     run.add_argument("--language", default=None)
     run.add_argument("--name")
     run.add_argument("--rights-confirmed", action="store_true")
@@ -881,6 +1035,15 @@ def cli(argv=None):
     cuts = actions.add_parser("suggest-cuts", help="Show possible pauses and filler in a candidate")
     cuts.add_argument("project")
     cuts.add_argument("clip")
+    caption_list = actions.add_parser("caption-pending", help="List individually unreviewed captions and cue fingerprints")
+    caption_list.add_argument("project")
+    caption_list.add_argument("--clip", help="Only list captions retained in this candidate")
+    cue_review = actions.add_parser("review-caption", help="Record one caption checked against its source audio")
+    cue_review.add_argument("project")
+    cue_review.add_argument("index", type=int)
+    cue_review.add_argument("--cue-key", required=True, help="Exact cue fingerprint from caption-pending")
+    cue_review.add_argument("--reviewer", required=True)
+    cue_review.add_argument("--checked-against-audio", required=True, action="store_true")
     approve = actions.add_parser("review", help="Record a named decision about an exact clip")
     approve.add_argument("project")
     approve.add_argument("clip")
@@ -903,7 +1066,7 @@ def cli(argv=None):
         if opts.command == "run":
             job = create_project(
                 opts.source, opts.root, transcript=opts.transcript, model=opts.model, rights=opts.rights_confirmed,
-                reference=opts.reference,
+                reference=opts.reference, visual_only=opts.visual_only,
                 language=opts.language, name=opts.name, style=opts.style, platform=opts.platform, audience=opts.audience,
                 limit=opts.candidates, render_count=opts.render_count, resolution=opts.resolution,
                 framing=opts.framing, brand=load_json(opts.brand, 8192) if opts.brand else None,
@@ -927,6 +1090,10 @@ def cli(argv=None):
             result = run_report(edit_project(opts.root, opts.project, **changes))
         elif opts.command == "suggest-cuts":
             result = suggest_cuts(opts.root, opts.project, opts.clip)
+        elif opts.command == "caption-pending":
+            result = caption_pending(opts.root, opts.project, opts.clip)
+        elif opts.command == "review-caption":
+            result = run_report(review_caption(opts.root, opts.project, opts.index, opts.cue_key, opts.reviewer))
         elif opts.command == "review":
             project = review_clip(opts.root, opts.project, opts.clip, opts.decision, opts.editor, opts.rights_confirmed)
             result = candidate(project, opts.clip)
