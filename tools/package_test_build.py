@@ -14,8 +14,10 @@ EXTENSIONS = {'.py', '.js', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.
 ROOT_FILES = {'launch-studio', 'START_CLIPOPS.sh', 'START_CLIPOPS_WINDOWS.ps1',
               'START_CLIPOPS_CLOUD_SHELL.sh', 'START_CLIPOPS_TAILNET.sh', 'START_CLIPOPS_DEVTUNNEL.sh',
               'requirements-pilot.txt', 'requirements-visual-optional.txt', 'README.md', 'AGENTS.md', 'CONTEXT.md',
-              'PILOT.md', 'VIDEO_WORKFLOW.md', 'MARKET_READY_QUALITY.md', 'SPRINT_HANDOFF.md'}
+              'PILOT.md', 'VIDEO_WORKFLOW.md', 'MARKET_READY_QUALITY.md', 'SPRINT_HANDOFF.md',
+              'LICENSE', 'COPYING', 'NOTICE'}
 DIRECTORIES = {'studio', 'docs', 'tools', 'agents', 'skills', 'examples'}
+LICENSE_FILES = {'LICENSE', 'COPYING', 'NOTICE'}
 MAX_ASSET = 16 * 1024 * 1024
 ARCHIVE_PREFIX = 'ClipOps-Studio-TEST'
 
@@ -33,7 +35,7 @@ def tracked_files():
         if len(p.parts) == 1:
             permitted = p.suffix.lower() == '.py' or name in ROOT_FILES
         else:
-            permitted = p.parts[0] in DIRECTORIES and p.suffix.lower() in EXTENSIONS
+            permitted = p.parts[0] in DIRECTORIES and (p.suffix.lower() in EXTENSIONS or p.name in LICENSE_FILES)
         if not permitted:
             continue
         source = ROOT / p

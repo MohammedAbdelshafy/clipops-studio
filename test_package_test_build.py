@@ -20,7 +20,8 @@ class ReviewPackageTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
         for name in ('studio.py', 'pilot.py', 'pilot_edit.py', 'START_CLIPOPS.sh',
                      'studio/app.js', 'studio/index.html', 'studio/studio.css',
-                     'tools/Update-ClipOpsCheckout.ps1', '.env.secret', 'private.mp4'):
+                     'tools/Update-ClipOpsCheckout.ps1', 'LICENSE', 'skills/vendor/LICENSE',
+                     'skills/vendor/NOTICE', '.env.secret', 'private.mp4'):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('fixture ' + name, encoding='utf-8')
@@ -40,6 +41,9 @@ class ReviewPackageTests(unittest.TestCase):
             prefix = builder.ARCHIVE_PREFIX + '/'
             names = set(archive.namelist())
             self.assertIn(prefix + 'tools/Update-ClipOpsCheckout.ps1', names)
+            self.assertEqual(archive.read(prefix + 'LICENSE'), b'fixture LICENSE')
+            self.assertEqual(archive.read(prefix + 'skills/vendor/LICENSE'), b'fixture skills/vendor/LICENSE')
+            self.assertEqual(archive.read(prefix + 'skills/vendor/NOTICE'), b'fixture skills/vendor/NOTICE')
             self.assertNotIn(prefix + '.env.secret', names)
             self.assertNotIn(prefix + 'private.mp4', names)
             self.assertNotIn(prefix + 'studio/untracked.txt', names)
