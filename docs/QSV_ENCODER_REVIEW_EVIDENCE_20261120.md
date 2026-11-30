@@ -6,10 +6,18 @@ The QSV-only files were reconstructed in a separate clean test worktree from
 local base c539f3442c093b50a787c26e86bfe2ba2cd18996.
 No other dirty working-tree changes or temporary probes are included.
 
+**Current policy (2026-11-29):** auto uses libx264 CPU; the legacy
+`CLIPOPS_AUTO_QSV` variable no longer enables a GPU. QSV and NVENC require an
+explicit encoder selection. A one-frame probe checks availability; a bounded,
+cached 48-frame 720p synthetic comparison then records CPU and hardware time.
+CPU remains the fallback if either step fails. This measures encoding only, not
+actual project effects or visual quality; benchmark representative footage and
+inspect output on the target workstation before relying on hardware.
+
 ## Implementation
 - Real, timeout-bounded, one-frame FFmpeg hardware probes with cached results.
-- Explicit CPU, NVENC and QSV choices. Auto retains NVENC then CPU unless
-  CLIPOPS_AUTO_QSV=1 explicitly opts into QSV.
+- Explicit CPU, NVENC and QSV choices. At the time of this 2026-11-20 review,
+  auto retained NVENC then CPU, with optional QSV; see current policy above.
 - Hardware failure falls back to libx264, recording the actual codec.
 - Project settings, Studio UI, selection traces and render metadata.
 - Human approval, rights and export QC remain unchanged.

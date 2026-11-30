@@ -77,6 +77,7 @@ On interruption use the same job ID with `resume`; completed bundles and ASR chu
 - The renderer API accepts local rights-confirmed logos, B-roll and low-gain WAV accents. Its default preserves the source delivery rhythm. Studio exposes timing, captions, reviewed cuts, brand, preset, cleanup and framing controls.
 - To mix a reviewed WAV bed through `pilot_edit.render`, pass `music={"path": local_wav, "gain_db": -27, "rights_confirmed": True}`. The voice lowers the bed during speech. Listen to the finished blend at normal volume.
 - The score is a ranking signal across the supplied transcript. It uses timing, hook/completeness and recurring topic evidence. Copy suggestions remain editable and require verification. The product scorecard is evaluated with suitable footage and named reviewers.
+- Auto encoding uses the CPU. Explicit QSV or NVENC choices first probe the device and compare a bounded synthetic 720p encode with CPU; both timings are recorded and failures fall back to CPU. The cached synthetic comparison excludes editing effects and does not establish final quality: benchmark representative footage and inspect output on the actual workstation before relying on hardware encoding.
 
 ## Operations and release bounds
 

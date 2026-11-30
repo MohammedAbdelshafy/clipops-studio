@@ -20,6 +20,7 @@ import re
 import statistics
 import subprocess
 import tempfile
+import time
 import unicodedata
 import wave
 
@@ -116,9 +117,9 @@ def _loudnorm_json(stderr):
     return None
 
 
-# Encoder selection. "auto" probes hardware with a real encoded frame (an FFmpeg
-# encoder listing is not evidence that the GPU can actually use it) and always
-# keeps libx264 CPU as the last resort.
+# Encoder selection defaults to CPU. A successful one-frame probe establishes
+# availability, not better performance or quality, so hardware requires an
+# explicit choice after benchmarking on the intended workload.
 ENCODERS = ("auto", "cpu", "qsv", "nvenc")
 HARDWARE_ENCODERS = ("nvenc", "qsv")
 _ENCODER_PROBES = {
@@ -152,6 +153,36 @@ def _nvenc_available():
     return _encoder_available("nvenc")
 
 
+@lru_cache(maxsize=len(HARDWARE_ENCODERS))
+def _benchmark_encoder(encoder):
+    """Time matching bounded synthetic CPU and hardware encodes once per process.
+
+    This deliberately measures an encode rather than merely listing an FFmpeg
+    encoder. It is an availability/performance comparison, not a quality test
+    or a substitute for benchmarking the editor's actual footage and effects.
+    """
+    if encoder not in HARDWARE_ENCODERS:
+        raise ValueError("A hardware encoder is required for benchmarking")
+    elapsed = {}
+    for mode in ("cpu", encoder):
+        command = ["ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "1",
+                   "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=2",
+                   "-frames:v", "48", "-an", "-threads", "2", *_ENCODER_ARGS[mode],
+                   "-pix_fmt", "yuv420p", "-f", "null", "-"]
+        started = time.perf_counter()
+        try:
+            _local_run(command, timeout=30)
+        except (OSError, RuntimeError):
+            return None
+        duration = time.perf_counter() - started
+        if not math.isfinite(duration) or duration <= 0:
+            return None
+        elapsed[mode] = duration
+    return {"source": "synthetic_testsrc2", "dimensions": [1280, 720], "frames": 48, "fps": 24,
+            "cpu_seconds": round(elapsed["cpu"], 6), "hardware_seconds": round(elapsed[encoder], 6),
+            "cpu_over_hardware": round(elapsed["cpu"] / elapsed[encoder], 3)}
+
+
 def _select_encoder(requested):
     """Resolve an encoder mode to ffmpeg codec args, a display name and a trace.
 
@@ -163,22 +194,16 @@ def _select_encoder(requested):
     cpu = _ENCODER_ARGS["cpu"]
     if requested == "cpu":
         return list(cpu), "libx264", [{"mode": "cpu", "status": "requested"}]
-    # Measured on this host (2026-11-20, 10 s 720p end-to-end render with six
-    # caption segments): libx264 8.48 s, h264_qsv 10.88 s. Auto therefore keeps
-    # the original NVENC-then-CPU policy so a working QSV probe cannot silently
-    # slow every job. Set CLIPOPS_AUTO_QSV=1 to add QSV to auto after measuring
-    # your own workload; explicit encoder="qsv" always works without the opt-in.
-    auto_qsv = os.environ.get("CLIPOPS_AUTO_QSV", "") == "1"
     if requested == "auto":
-        candidates = ("nvenc", "qsv") if auto_qsv else ("nvenc",)
-    else:
-        candidates = (requested,)
-    trace = []
-    for name in candidates:
-        ok = _encoder_available(name)
-        trace.append({"mode": name, "status": "available" if ok else "unavailable"})
-        if ok:
-            return list(_ENCODER_ARGS[name]), name, trace
+        return list(cpu), "libx264", [{"mode": "cpu", "status": "default"}]
+    ok = _encoder_available(requested)
+    trace = [{"mode": requested, "status": "available" if ok else "unavailable"}]
+    if ok:
+        measurement = _benchmark_encoder(requested)
+        trace.append({"mode": requested, "status": "benchmarked" if measurement else "benchmark_failed",
+                      **({"measurement": measurement} if measurement else {})})
+        if measurement:
+            return list(_ENCODER_ARGS[requested]), requested, trace
     trace.append({"mode": "cpu", "status": "fallback"})
     return list(cpu), "libx264", trace
 

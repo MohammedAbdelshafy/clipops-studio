@@ -18,6 +18,7 @@ def ffmpeg(*args):
 class EncoderSelectionTests(unittest.TestCase):
     def tearDown(self):
         edit._encoder_available.cache_clear()
+        edit._benchmark_encoder.cache_clear()
 
     def test_cpu_mode_skips_hardware_probes(self):
         with patch.object(edit, "_encoder_available") as available:
@@ -28,45 +29,72 @@ class EncoderSelectionTests(unittest.TestCase):
         self.assertEqual([entry["status"] for entry in trace], ["requested"])
 
     def test_forced_hardware_mode_uses_it_when_available(self):
-        with patch.object(edit, "_encoder_available", return_value=True):
-            args, chosen, trace = edit._select_encoder("qsv")
-        self.assertEqual(chosen, "qsv")
-        self.assertEqual(args, edit._ENCODER_ARGS["qsv"])
-        self.assertEqual(trace[-1], {"mode": "qsv", "status": "available"})
+        measurement = {"cpu_seconds": 2.0, "hardware_seconds": 1.0}
+        for name in ("qsv", "nvenc"):
+            with self.subTest(name=name), patch.object(edit, "_encoder_available", return_value=True) as available, \
+                 patch.object(edit, "_benchmark_encoder", return_value=measurement) as benchmark:
+                args, chosen, trace = edit._select_encoder(name)
+                available.assert_called_once_with(name)
+                benchmark.assert_called_once_with(name)
+                self.assertEqual(chosen, name)
+                self.assertEqual(args, edit._ENCODER_ARGS[name])
+                self.assertEqual(trace, [{"mode": name, "status": "available"},
+                                         {"mode": name, "status": "benchmarked", "measurement": measurement}])
 
-    def test_auto_keeps_original_cpu_policy_without_opt_in(self):
-        with patch.object(edit, "_encoder_available", side_effect=[False, True]) as available:
-            args, chosen, trace = edit._select_encoder("auto")
-        self.assertEqual(chosen, "libx264")
-        self.assertEqual(args, edit._ENCODER_ARGS["cpu"])
-        self.assertEqual(available.call_args_list[0].args, ("nvenc",))
-        self.assertEqual(available.call_count, 1)
-        self.assertEqual([entry["status"] for entry in trace],
-                         ["unavailable", "fallback"])
-
-    def test_auto_qsv_opt_in_is_explicit(self):
-        with patch.dict(os.environ, {"CLIPOPS_AUTO_QSV": "1"}):
-            with patch.object(edit, "_encoder_available", side_effect=[False, True]) as available:
+    def test_auto_uses_cpu_even_when_hardware_available_or_legacy_opt_in_set(self):
+        for legacy in ("", "1"):
+            with self.subTest(legacy=legacy), patch.dict(os.environ, {"CLIPOPS_AUTO_QSV": legacy}), \
+                 patch.object(edit, "_encoder_available", return_value=True) as available, \
+                 patch.object(edit, "_benchmark_encoder") as benchmark:
                 args, chosen, trace = edit._select_encoder("auto")
-        self.assertEqual(chosen, "qsv")
-        self.assertEqual(args, edit._ENCODER_ARGS["qsv"])
-        self.assertEqual([c.args[0] for c in available.call_args_list],
-                         ["nvenc", "qsv"])
-        self.assertEqual([entry["status"] for entry in trace],
-                         ["unavailable", "available"])
-
-    def test_auto_falls_back_to_cpu_when_no_hardware(self):
-        with patch.object(edit, "_encoder_available", return_value=False):
-            args, chosen, trace = edit._select_encoder("auto")
-        self.assertEqual(chosen, "libx264")
-        self.assertEqual(args, edit._ENCODER_ARGS["cpu"])
-        self.assertEqual([entry["status"] for entry in trace][-2:],
-                         ["unavailable", "fallback"])
+                available.assert_not_called()
+                benchmark.assert_not_called()
+                self.assertEqual(chosen, "libx264")
+                self.assertEqual(args, edit._ENCODER_ARGS["cpu"])
+                self.assertEqual(trace, [{"mode": "cpu", "status": "default"}])
 
     def test_forced_hardware_unavailable_falls_back_to_cpu(self):
-        with patch.object(edit, "_encoder_available", return_value=False):
-            args, chosen, _ = edit._select_encoder("nvenc")
-        self.assertEqual((chosen, args), ("libx264", edit._ENCODER_ARGS["cpu"]))
+        for name in ("qsv", "nvenc"):
+            with self.subTest(name=name), patch.object(edit, "_encoder_available", return_value=False) as available, \
+                 patch.object(edit, "_benchmark_encoder") as benchmark:
+                args, chosen, trace = edit._select_encoder(name)
+                available.assert_called_once_with(name)
+                benchmark.assert_not_called()
+                self.assertEqual((chosen, args), ("libx264", edit._ENCODER_ARGS["cpu"]))
+                self.assertEqual(trace, [{"mode": name, "status": "unavailable"},
+                                         {"mode": "cpu", "status": "fallback"}])
+
+    def test_hardware_benchmark_failure_falls_back_to_cpu(self):
+        for name in ("qsv", "nvenc"):
+            with self.subTest(name=name), patch.object(edit, "_encoder_available", return_value=True), \
+                 patch.object(edit, "_benchmark_encoder", return_value=None):
+                args, chosen, trace = edit._select_encoder(name)
+                self.assertEqual((chosen, args), ("libx264", edit._ENCODER_ARGS["cpu"]))
+                self.assertEqual([row["status"] for row in trace], ["available", "benchmark_failed", "fallback"])
+
+    def test_benchmark_measures_matching_cpu_and_hardware_and_caches_result(self):
+        edit._benchmark_encoder.cache_clear()
+        with patch.object(edit, "_local_run") as run, \
+             patch.object(edit.time, "perf_counter", side_effect=[10.0, 12.0, 20.0, 21.0]):
+            result = edit._benchmark_encoder("qsv")
+            cached = edit._benchmark_encoder("qsv")
+        self.assertEqual(result, cached)
+        self.assertEqual(result["cpu_seconds"], 2.0)
+        self.assertEqual(result["hardware_seconds"], 1.0)
+        self.assertEqual(result["cpu_over_hardware"], 2.0)
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            args = call.args[0]
+            self.assertIn("testsrc2=size=1280x720:rate=24:duration=2", args)
+            self.assertEqual(args[args.index("-frames:v") + 1], "48")
+            self.assertEqual(call.kwargs["timeout"], 30)
+        self.assertIn("libx264", run.call_args_list[0].args[0])
+        self.assertIn("h264_qsv", run.call_args_list[1].args[0])
+
+    def test_benchmark_returns_failure_if_an_encode_fails(self):
+        with patch.object(edit, "_local_run", side_effect=[None, RuntimeError("no device")]), \
+             patch.object(edit.time, "perf_counter", side_effect=[10.0, 12.0, 20.0]):
+            self.assertIsNone(edit._benchmark_encoder("nvenc"))
 
     def test_unknown_mode_rejected(self):
         with self.assertRaises(ValueError):
@@ -116,6 +144,17 @@ class EncoderRenderTests(unittest.TestCase):
         self.assertEqual(result["encoder_requested"], "cpu")
         self.assertEqual(result["encoder_probes"][0]["status"], "requested")
 
+    def test_auto_render_uses_cpu_without_probing_hardware(self):
+        with patch.object(edit, "_encoder_available", return_value=True) as available, \
+             patch.object(edit, "_benchmark_encoder") as benchmark:
+            result = edit.render(self.source, self.root / "auto.mp4", 0, 1, self.rows,
+                                 resolution=720, encoder="auto")
+        available.assert_not_called()
+        benchmark.assert_not_called()
+        self.assertEqual(result["encoder"], "libx264")
+        self.assertEqual(result["encoder_requested"], "auto")
+        self.assertEqual(result["encoder_probes"], [{"mode": "cpu", "status": "default"}])
+
     def test_runtime_hardware_failure_falls_back_to_cpu(self):
         real_run = edit._local_run
         attempts = []
@@ -128,6 +167,7 @@ class EncoderRenderTests(unittest.TestCase):
             return real_run(args, **kwargs)
 
         with patch.object(edit, "_encoder_available", return_value=True), \
+             patch.object(edit, "_benchmark_encoder", return_value={"cpu_seconds": 2, "hardware_seconds": 1}), \
              patch.object(edit, "_local_run", side_effect=flaky_run):
             result = edit.render(self.source, self.root / "fallback.mp4", 0, 1, self.rows,
                                  resolution=720, encoder="qsv")
