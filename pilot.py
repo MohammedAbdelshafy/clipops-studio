@@ -21,6 +21,7 @@ import time
 from uuid import uuid4
 
 import pilot_edit
+import pilot_caption_review
 import pilot_intelligence
 import pilot_qc
 import clipops_scene_review
@@ -557,12 +558,72 @@ def suggest_cuts(root, job_id, clip_id):
     return pilot_edit.suggest_trims(project["segments"], clip["start"], clip["end"])
 
 
+def _pending_clip_captions(directory, state, clip):
+    """Find unreviewed cues that occur in retained source intervals."""
+    filename = state.get("transcript_file")
+    if not filename:
+        raise ValueError("Caption transcript is unavailable; review the current project first")
+    rows = load_json(directory / filename)
+    ranges = pilot_edit._keep_ranges(clip["start"], clip["end"], clip.get("remove_ranges"))
+    return pilot_caption_review.pending(rows, ranges, state.get("caption_reviews", []),
+                                        (state.get("transcription") or {}).get("method"))
+
+
+def caption_pending(root, job_id, clip_id=None):
+    """List current cue fingerprints so an editor can inspect and review each one."""
+    project = get_project(root, job_id)
+    rows = project["segments"]
+    if not rows:
+        return []
+    if clip_id is None:
+        ranges = [(0, project["source"]["duration"])]
+    else:
+        clip = candidate(project, clip_id)
+        ranges = pilot_edit._keep_ranges(clip["start"], clip["end"], clip.get("remove_ranges"))
+    pending = pilot_caption_review.pending(rows, ranges, project.get("caption_reviews", []),
+                                            (project.get("transcription") or {}).get("method"))
+    return [{**item, "text": rows[item["index"]]["text"]} for item in pending]
+
+
+def review_caption(root, job_id, index, expected_key, reviewer):
+    """Record one named action against the exact cue the reviewer inspected."""
+    if not isinstance(expected_key, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_key):
+        raise ValueError("Caption review requires the current cue fingerprint")
+    directory = project_dir(root, job_id)
+    with lock(directory, ".worker"):
+        state = load_json(directory / PROJECT_FILE)
+        filename = state.get("transcript_file")
+        if not filename:
+            raise ValueError("Caption transcript is unavailable")
+        rows = load_json(directory / filename)
+        method = (state.get("transcription") or {}).get("method")
+        if pilot_caption_review.cue_key(rows, index, method) != expected_key:
+            raise ValueError("Caption changed since review; inspect the current cue again")
+        record = pilot_caption_review.record_review(rows, index, reviewer, method)
+        records = state.get("caption_reviews", [])
+        if not isinstance(records, list):
+            raise ValueError("Caption review evidence is invalid")
+        # Keep one current action per index. The cue fingerprint also binds its
+        # text, timing, word metadata and source method, so edits cannot reuse it.
+        records = [item for item in records if not isinstance(item, dict) or item.get("index") != index]
+        state["caption_reviews"] = records + [{**record, "index": index}]
+        save_state(directory, state)
+    return get_project(root, job_id)
+
+
 def approved_media(directory, clip, kind, verify=True):
     if not clip.get("rendered") or not clip.get("bundle"):
         raise ValueError("Render this candidate before preview or delivery")
     if kind != "preview" and (clip["review"] != "approved" or not clip.get("approval") or
                               not clip["approval"].get("rights") or not (clip.get("qc") or {}).get("passed")):
         raise ValueError("Delivery requires passing QC, a named reviewer and confirmed rights")
+    if kind != "preview":
+        state = load_json(directory / PROJECT_FILE)
+        current = candidate(state, clip.get("id"))
+        if any(current.get(key) != clip.get(key) for key in ("review", "approval", "bundle", "hashes")):
+            raise ValueError("Approved clip changed. Inspect the current project before delivery")
+        if _pending_clip_captions(directory, state, current):
+            raise ValueError("Caption review is required for every unreviewed cue in this clip")
     artifact = ARTIFACTS[kind]
     path = directory / clip["bundle"] / artifact
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
@@ -683,6 +744,8 @@ def review_clip(root, job_id, clip_id, decision, editor, rights=False):
         if decision == "approved":
             if rights is not True or not clip.get("rendered") or not (clip.get("qc") or {}).get("passed"):
                 raise ValueError("Approval requires a rendered clip, passing QC and explicit rights confirmation")
+            if _pending_clip_captions(directory, state, clip):
+                raise ValueError("Caption review is required for every unreviewed cue in this clip")
             paths = directory / clip["bundle"]
             if paths.is_symlink():
                 raise ValueError("Render directory changed. Resume and review the new render.")
@@ -961,6 +1024,15 @@ def cli(argv=None):
     cuts = actions.add_parser("suggest-cuts", help="Show possible pauses and filler in a candidate")
     cuts.add_argument("project")
     cuts.add_argument("clip")
+    caption_list = actions.add_parser("caption-pending", help="List individually unreviewed captions and cue fingerprints")
+    caption_list.add_argument("project")
+    caption_list.add_argument("--clip", help="Only list captions retained in this candidate")
+    cue_review = actions.add_parser("review-caption", help="Record one caption checked against its source audio")
+    cue_review.add_argument("project")
+    cue_review.add_argument("index", type=int)
+    cue_review.add_argument("--cue-key", required=True, help="Exact cue fingerprint from caption-pending")
+    cue_review.add_argument("--reviewer", required=True)
+    cue_review.add_argument("--checked-against-audio", required=True, action="store_true")
     approve = actions.add_parser("review", help="Record a named decision about an exact clip")
     approve.add_argument("project")
     approve.add_argument("clip")
@@ -1007,6 +1079,10 @@ def cli(argv=None):
             result = run_report(edit_project(opts.root, opts.project, **changes))
         elif opts.command == "suggest-cuts":
             result = suggest_cuts(opts.root, opts.project, opts.clip)
+        elif opts.command == "caption-pending":
+            result = caption_pending(opts.root, opts.project, opts.clip)
+        elif opts.command == "review-caption":
+            result = run_report(review_caption(opts.root, opts.project, opts.index, opts.cue_key, opts.reviewer))
         elif opts.command == "review":
             project = review_clip(opts.root, opts.project, opts.clip, opts.decision, opts.editor, opts.rights_confirmed)
             result = candidate(project, opts.clip)

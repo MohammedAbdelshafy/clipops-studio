@@ -57,6 +57,9 @@ A job ID prints before processing. Save the JSON output in private storage to re
 ```bash
 .venv/bin/python pilot.py --root "$PWD/out/pilot" resume PROJECT_ID --clips c01 c04 c09
 .venv/bin/python pilot.py --root "$PWD/out/pilot" report PROJECT_ID
+.venv/bin/python pilot.py --root "$PWD/out/pilot" caption-pending PROJECT_ID --clip c01
+# After listening to and checking one displayed cue, repeat for each pending cue:
+.venv/bin/python pilot.py --root "$PWD/out/pilot" review-caption PROJECT_ID CUE_INDEX --cue-key CUE_KEY --reviewer "Reviewer name" --checked-against-audio
 .venv/bin/python pilot.py --root "$PWD/out/pilot" review PROJECT_ID c01 approved --editor "Reviewer name" --rights-confirmed
 .venv/bin/python pilot.py --root "$PWD/out/pilot" export PROJECT_ID c01 /absolute/path/to/new-delivery-folder
 ```
@@ -66,6 +69,8 @@ The CLI also supports `suggest-cuts PROJECT_ID c01` and `edit PROJECT_ID setting
 For footage without a transcript or installed model, `run SOURCE --visual-only --rights-confirmed --render-count 0` offers an explicit captionless mode. It samples local frame changes and quiet audio pauses to suggest windows; it does not understand the speech or establish that a hook and ending make sense. Listen to and adjust every candidate. Renders contain no invented captions, and delivery still requires the named reviewer and rights confirmation. Add a timed transcript through `edit` or resume with `--model` to return to captioned rendering; changes invalidate existing approvals. This mode currently requires an audio stream and is exposed in the CLI and local import API, not the Studio import form.
 
 Approval applies to the rendered revision, as reviewed by a human. Review story completeness, claims, audible meaning, A/V sync by eye/ear, crop and faces, line breaks, bilingual captions, and platform UI overlap. Automated checks cover the encoded streams, alignment tolerance, duration, decoded frames, measured audio peaks, black/freeze intervals, caption timing/layout, source bounds and duplicate evidence. See the [editor benchmark and pilot rubric](docs/EDITOR_BENCHMARK.md) for hands-on review criteria.
+
+Caption confidence is not reliable enough to skip human review: the desk conservatively flags every imported or recognized cue. Each cue intersecting a retained part of the clip needs a named, individual review against the source audio before clip approval and delivery. A cue edit changes its fingerprint and requires that cue to be reviewed again. Existing clip approvals made by older builds also need current cue reviews before download. Intentionally captionless visual-only projects have no caption cues to review, but still require exact-render editorial and rights approval.
 
 On interruption use the same job ID with `resume`; completed bundles and ASR chunks are reused. A worker holds a nonblocking per-workspace processing lock. Per-project mutations are locked separately. For a failed QC result, inspect the report and revise the selection or settings before rendering again. Deliberate freeze frames or silence may need a different source range for the pilot gate.
 

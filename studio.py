@@ -23,6 +23,7 @@ from free_fallbacks import free_routes
 import clipops_creative_review as creative_review
 import clipops_skill_checks
 import clipops_scene_review
+import pilot_caption_review
 import studio_delivery
 from studio_preview import cloud_shell_origin, tailnet_origin, tailnet_login, devtunnel_origin
 
@@ -55,6 +56,12 @@ def project_view(project, detail):
     result['source'] = {k: src[k] for k in ('name', 'duration', 'dimensions') if k in src}
     if detail:
         result['segments'] = project.get('segments', [])
+        # Unknown-confidence cues require an explicit individual review. The
+        # server computes these keys from the stored transcript and evidence;
+        # clients cannot grant review by sending a boolean on an edited cue.
+        result['caption_review_pending'] = (pilot_caption_review.pending(
+            result['segments'], [(0, src['duration'])], project.get('caption_reviews', []),
+            (project.get('transcription') or {}).get('method')) if result['segments'] else [])
         clips = []
         for source in project.get('candidates', []):
             clip = {k: source[k] for k in CLIP_FIELDS if k in source}
@@ -63,7 +70,7 @@ def project_view(project, detail):
             rendering = source.get('render') or {}
             clip['render'] = {k: rendering[k] for k in ('duration', 'framing', 'framing_reason', 'dimensions',
                                                         'upscaled', 'encoder', 'encoder_requested',
-                                                        'encoder_probes', 'retained_source_ranges') if k in rendering}
+                                                        'encoder_probes', 'retained_source_ranges', 'warnings') if k in rendering}
             clips.append(clip)
         result['candidates'] = clips
     return result
@@ -581,7 +588,7 @@ class DeskHandler(BaseHTTPRequestHandler):
         if path == '/api/import':
             self._upload()
             return
-        match = re.fullmatch(rf'/api/projects/({ID})/(edit|review|render|proxy|purge|propose|search-moments)', path)
+        match = re.fullmatch(rf'/api/projects/({ID})/(edit|review|review-caption|render|proxy|purge|propose|search-moments)', path)
         if not match:
             raise RequestError(404, 'Route not found.')
         project_id, action = match.groups()
@@ -615,6 +622,12 @@ class DeskHandler(BaseHTTPRequestHandler):
                 if data.get('decision') not in ('assigned', 'approved', 'rejected') or not re.fullmatch(CLIP, str(data.get('clip_id', ''))):
                     raise RequestError(400, 'Choose a candidate and a valid review decision.')
                 engine.review_clip(root, project_id, data['clip_id'], data['decision'], data.get('editor', ''), rights=data.get('rights') is True)
+            elif action == 'review-caption':
+                if (set(data) != {'index', 'cue_key', 'reviewer'} or type(data['index']) is not int
+                        or not isinstance(data['cue_key'], str) or not re.fullmatch(r'[0-9a-f]{64}', data['cue_key'])
+                        or not isinstance(data['reviewer'], str)):
+                    raise RequestError(400, 'Review one current caption with a named reviewer.')
+                engine.review_caption(root, project_id, data['index'], data['cue_key'], data['reviewer'])
             elif action == 'render':
                 project = engine.get_project(root, project_id)
                 count, ids = data.get('render_count', 5), data.get('clip_ids')

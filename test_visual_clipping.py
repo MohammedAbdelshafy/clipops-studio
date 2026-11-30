@@ -6,11 +6,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 import clipops_scene_review as scene
 import pilot
 import pilot_qc
 import studio
+import studio_delivery
 
 
 class VisualWindowsTests(unittest.TestCase):
@@ -131,6 +133,11 @@ class VisualMediaTests(unittest.TestCase):
             pilot.review_clip(root, job, clip_id, 'approved', 'Test reviewer', False)
         pilot.review_clip(root, job, clip_id, 'approved', 'Test reviewer', True)
         output = pilot.get_media_path(root, job, clip_id, 'export')
+        archive = self.work / 'captionless-delivery.zip'
+        studio_delivery.bundle_approved(pilot, root, job, archive)
+        with zipfile.ZipFile(archive) as bundle:
+            self.assertEqual(bundle.read(f'{clip_id}/clip.srt').strip(), b'')
+            self.assertTrue(bundle.read(f'{clip_id}/clip.vtt').startswith(b'WEBVTT'))
         missing = pilot_qc.inspect_export(output, 14, [720, 1280], [], require_sidecars=True)
         self.assertFalse(missing['passed'])
         self.assertFalse(missing['checks']['caption_timing'])

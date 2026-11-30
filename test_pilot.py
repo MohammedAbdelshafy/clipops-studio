@@ -120,6 +120,8 @@ class PilotTests(unittest.TestCase):
             pilot.process_project(self.root, job, render_count=1)
             with self.assertRaisesRegex(ValueError, "named reviewer"):
                 pilot.get_media_path(self.root, job, "c01", "export")
+            for cue in pilot.caption_pending(self.root, job, "c01"):
+                pilot.review_caption(self.root, job, cue["index"], cue["cue_key"], "Editor")
             pilot.review_clip(self.root, job, "c01", "approved", "Editor", True)
             path = pilot.get_media_path(self.root, job, "c01", "export")
             path.write_bytes(b"changed")
