@@ -238,7 +238,7 @@ def main():
             form.locator('[name="label"]').fill('@mbm_clips')
             form.get_by_role('button',name='Add destination').click()
             expect(page.locator('.publish-target')).to_have_count(2)
-            expect(page.locator('.publish-target a',name='Open TikTok upload').first).to_have_attribute(
+            expect(page.get_by_role('link',name='Open TikTok upload').first).to_have_attribute(
                 'href','https://www.tiktok.com/upload?lang=en')
             captions = page.locator('[data-publish-caption]')
             captions.nth(0).fill('Account-specific caption for Moe')
