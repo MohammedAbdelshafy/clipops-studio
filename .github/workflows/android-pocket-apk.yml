@@ -147,10 +147,10 @@ jobs:
             --package "system-images;android-${API_LEVEL};google_apis;x86_64" \
             --device "pixel_2"
 
-          "$EMULATOR_BIN" -avd "clipops-api-\${API_LEVEL}" \
+          "$EMULATOR_BIN" -avd "clipops-api-${API_LEVEL}" \
             -no-window -no-audio -no-boot-anim -no-snapshot -no-snapshot-save \
             -gpu swiftshader_indirect -camera-back none -camera-front none -accel on \
-            -prop "persist.sys.locale=\${LOCALE}" \
+            -prop "persist.sys.locale=${LOCALE}" \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           EMULATOR_PID=$!
           export ANDROID_SERIAL=emulator-5554
@@ -185,8 +185,8 @@ jobs:
           adb start-server
           wait_for_boot
           ACTUAL_LOCALE="$(adb shell getprop persist.sys.locale | tr -d '\r')"
-          echo "Requested locale: \${LOCALE}; actual locale: \${ACTUAL_LOCALE}"
-          test "$ACTUAL_LOCALE" = "\${LOCALE}"
+          echo "Requested locale: ${LOCALE}; actual locale: ${ACTUAL_LOCALE}"
+          test "$ACTUAL_LOCALE" = "${LOCALE}"
 
           adb install -r dist/app-debug.apk
           adb shell am start -W -n \
@@ -197,8 +197,8 @@ jobs:
           adb exec-out screencap -p > evidence/screenshot.png
           adb logcat -d -t 2500 > evidence/logcat.txt
           {
-            echo "api_level=\${API_LEVEL}"
-            echo "locale=\${ACTUAL_LOCALE}"
+            echo "api_level=${API_LEVEL}"
+            echo "locale=${ACTUAL_LOCALE}"
             echo "package=com.mbm.clipops.studio"
             adb shell getprop ro.build.version.release
             adb shell wm size
