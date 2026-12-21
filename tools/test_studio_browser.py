@@ -232,7 +232,7 @@ def main():
             form.locator('[name="platform"]').select_option('tiktok')
             form.locator('[name="label"]').fill('@moevirals')
             form.get_by_role('button',name='Add destination').click()
-            expect(page.get_by_text('@moevirals')).to_be_visible()
+            expect(page.locator('.publish-account-list').get_by_text('@moevirals')).to_be_visible()
             form = page.locator('#destination-form')
             form.locator('[name="platform"]').select_option('tiktok')
             form.locator('[name="label"]').fill('@mbm_clips')
