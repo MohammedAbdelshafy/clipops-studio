@@ -497,3 +497,33 @@ A second read-only check clarified the storage layout and the remaining prerequi
 - An attempted root invocation using usermod without its absolute path failed because WSL could not locate it. The correctly resolved /usr/sbin/usermod -aG kvm shafy1 command is the one awaiting review. No other system changes have been made.
 
 **Current gate:** do not download Android system images or instantiate an emulator until (1) the kvm group change is completed and read/write access is verified, and (2) an independent storage volume is attached or sufficient Windows C: space is recovered. Use one emulator only for QA. The US/Egypt distribution objective remains on the authentic audience track described above.
+
+### 12. Capacity strategy: enough QA devices without fake-engagement infrastructure — December 21, 2026
+
+The phrase “virtual phone farm” must be split into two distinct workloads:
+
+1. **Permitted QA device matrix:** reproduce screen sizes, OS versions, locales, app states, accessibility conditions and ClipOps upload/publishing workflows. This improves product reliability.
+2. **Audience growth:** real creators, real viewers, original content, compliant posting and actual platform analytics. Virtual phones must not be used to simulate views, watch time, likes, follows, comments, shares, installs, account identities, geographic presence or platform activity.
+
+#### Capacity recommendation
+
+- **Current HP ENVY (15.8 GB RAM):** one local AVD at a time. Maintain two named configurations (US English / en-US; Egypt Arabic / ar-EG) and switch snapshots or AVD definitions sequentially. Do not run a concurrent multi-emulator cluster on this machine. The local SDK install remains blocked by KVM membership and low physical disk space.
+- **Free cloud test matrix:** evaluate Firebase Test Lab Spark for a future Android test harness. Google's current no-cost quota is 10 virtual-device test runs and 5 physical-device test runs per project per day. A test run is not synonymous with one device or a guaranteed concurrency slot: Test Lab runs tests across selected device configurations as a test matrix. Keep all use limited to an actual MBM/ClipOps application and its QA workflows.
+- **No Android APK currently identified for the ClipOps web studio:** do not claim Firebase Test Lab is already usable for ClipOps. First build/identify a legitimate Android shell or test app that exercises the actual intended product; alternatively use Playwright browser/device emulation plus a real handset for the existing web studio.
+- **Future lab host:** the 64 GB university PC is offline and its hardware virtualization, disk and host privileges have not been reverified. When connected, inventory it before allocating 2–4 concurrent QA emulators; capacity is a planning ceiling only, not a verified result.
+- **Avoid paid device farms for now:** AWS Device Farm's current one-time 1,000-device-minute trial then lists $0.17/device-minute, so it is not a free recurring farm. Do not create an account, upload code, or activate billing for this pilot.
+
+#### Portability and sunset
+
+Google's Firebase Test Lab deprecation FAQ, updated December 18, 2026, says Test Lab will be supported until September 30, 2027 and is being replaced by Google Cloud Developer Device Platform. Pricing matches Test Lab rates through April 30, 2027; after that pricing changes and billing must be enabled. Keep test definitions, device matrices and result export portable; do not make Firebase-specific orchestration a permanent dependency.
+
+#### Acceptance gates before claiming device-farm readiness
+
+1. At least one legitimate test package/app exists and its owner approves upload to the chosen QA service.
+2. Local AVD acceleration check succeeds and there is enough physical free disk (not just virtual filesystem free space).
+3. A US/English and Egypt/Arabic locale/device configuration passes a reproducible smoke test.
+4. Cloud QA is budget-capped at the no-cost quota and no billing account is enabled without separate approval.
+5. QA jobs contain no platform-view generation, account-creation automation, engagement automation or location spoofing.
+6. Audience-growth KPIs come from real distribution analytics and qualified conversions, not device activity.
+
+**Business priority:** use device testing only to remove friction in ClipOps. Put the majority of execution capacity into shipping original US/EG content, onboarding opt-in creator partners, publishing to the owner's real accounts, and improving qualified lead conversion.
