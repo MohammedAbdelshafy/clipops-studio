@@ -115,7 +115,17 @@ jobs:
             "platforms;android-${API_LEVEL}" \
             "system-images;android-${API_LEVEL};google_apis;x86_64" \
             "emulator" "platform-tools" >/dev/null
-          emulator -accel-check
+
+          # Resolve the SDK Manager install location explicitly instead of
+          # relying on PATH when the runner image has multiple SDK roots.
+          EMULATOR_BIN="$(find "$ANDROID_HOME" -type f -name emulator -perm /111 -print -quit)"
+          if [ -z "$EMULATOR_BIN" ]; then
+            echo "Android emulator executable was not found under ANDROID_HOME=$ANDROID_HOME" >&2
+            find "$ANDROID_HOME" -maxdepth 4 -type f -name emulator -print >&2 || true
+            exit 1
+          fi
+          export PATH="$(dirname "$EMULATOR_BIN"):$PATH"
+          "$EMULATOR_BIN" -accel-check
 
           EXPECTED_SHA="$(awk 'NR==1 {print $1}' dist/SHA256SUMS.txt)"
           ACTUAL_SHA="$(sha256sum dist/app-debug.apk | awk '{print $1}')"
@@ -126,7 +136,7 @@ jobs:
             --package "system-images;android-${API_LEVEL};google_apis;x86_64" \
             --device "pixel_2"
 
-          emulator -avd "clipops-api-${API_LEVEL}" \
+          "$EMULATOR_BIN" -avd "clipops-api-${API_LEVEL}" \
             -no-window -no-audio -no-boot-anim -no-snapshot -no-snapshot-save \
             -gpu swiftshader_indirect -camera-back none -camera-front none -accel on \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
