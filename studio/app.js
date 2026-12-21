@@ -6,13 +6,23 @@ const styles = {podcast:'Premium podcast', business:'Business education', value:
 const platforms = {shorts:'YouTube Shorts · 9:16', reels:'Instagram Reels · 9:16', tiktok:'TikTok · 9:16', square:'Square · 1:1', landscape:'Landscape · 16:9'};
 const reviews = {pending:'Pending review', approved:'Approved', rejected:'Rejected'};
 const statuses = {queued:'Queued', processing:'Processing', review:'In review', failed:'Needs attention'};
-const names = {projects:'Project library', desk:'Review desk', exports:'Export center'};
+const names = {projects:'Project library', desk:'Review desk', exports:'Export center', publish:'Publishing desk'};
+const publishPlatforms = {
+  tiktok:{label:'TikTok',url:'https://www.tiktok.com/upload?lang=en'},
+  instagram:{label:'Instagram',url:'https://www.instagram.com/'},
+  facebook:{label:'Facebook',url:'https://business.facebook.com/latest/composer'},
+  youtube:{label:'YouTube',url:'https://studio.youtube.com/'},
+  threads:{label:'Threads',url:'https://www.threads.net/'}
+};
+function readStoredArray(key) { try { const value=JSON.parse(localStorage.getItem(key)||'[]'); return Array.isArray(value)?value:[]; } catch { return []; } }
+function readStoredObject(key) { try { const value=JSON.parse(localStorage.getItem(key)||'{}'); return value && typeof value==='object' && !Array.isArray(value)?value:{}; } catch { return {}; } }
 const tabNames = {details:'Clip details', captions:'Transcript & captions', creative:'Creative review', settings:'Render settings', review:'Review & delivery'};
 const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null,
+  destinations:readStoredArray('clipops-publish-destinations'), publishMarks:readStoredObject('clipops-publish-marks'), publishCaptions:readStoredObject('clipops-publish-captions')};
 let noticeTimer;
 
 function clock(seconds) {
@@ -301,6 +311,51 @@ function syncAmbient() {
   toggle.title = !clip?.rendered ? 'Render a clip to preview its ambient background.' :
     !motionAllowed() ? 'Ambient motion is disabled on compact screens or by reduced-motion/data-saver preferences.' : '';
 }
+
+function persistPublishing() {
+  try {
+    localStorage.setItem('clipops-publish-destinations',JSON.stringify(state.destinations));
+    localStorage.setItem('clipops-publish-marks',JSON.stringify(state.publishMarks));
+    localStorage.setItem('clipops-publish-captions',JSON.stringify(state.publishCaptions));
+  } catch { notice('Publishing shortcuts could not be saved in this browser.',true); }
+}
+function publishingCaption(clip) {
+  return [clip.title,clip.description,clip.cta].map(value => String(value || '').trim()).filter(Boolean).join('\n\n');
+}
+function publishingPage() {
+  const p=state.project;
+  const approved=p.candidates.filter(c => c.rendered && c.qc?.passed===true && c.review==='approved');
+  const accountRows=state.destinations.length ? state.destinations.map(destination => {
+    const platform=publishPlatforms[destination.platform];
+    if (!platform) return '';
+    return '<div class="list-row"><div><strong>'+escapeText(platform.label)+'</strong><small>'+escapeText(destination.label)+'</small></div><div class="actions"><a class="button" href="'+escapeText(platform.url)+'" target="_blank" rel="noopener noreferrer">Open '+escapeText(platform.label)+'</a><button type="button" class="button danger" data-action="remove-destination" data-destination="'+escapeText(destination.id)+'">Remove</button></div></div>';
+  }).join('') : '<div class="empty"><h3>No publishing destinations yet</h3><p>Add the real accounts or Pages you control. These are local shortcuts only; no login or password is stored.</p></div>';
+  const clips=approved.map(clip => {
+    const baseCaption=publishingCaption(clip);
+    const rows=state.destinations.map(destination => {
+      const platform=publishPlatforms[destination.platform];
+      if (!platform) return '';
+      const key=clip.id+':'+destination.id;
+      const caption=Object.prototype.hasOwnProperty.call(state.publishCaptions,key) ? state.publishCaptions[key] : baseCaption;
+      const marked=Boolean(state.publishMarks[key]);
+      return '<div class="publish-target"><div class="publish-target-head"><div><strong>'+escapeText(platform.label)+'</strong><small>'+escapeText(destination.label)+'</small></div>'+badge(marked?'Marked posted by you':'Not yet marked',marked?'good':'')+'</div>' +
+        '<label class="field">Caption for this account<textarea rows="3" maxlength="2200" data-publish-caption data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">'+escapeText(caption)+'</textarea></label>' +
+        '<div class="actions"><button type="button" class="button" data-action="copy-caption" data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">Copy caption</button>' +
+        '<a class="button primary" href="'+escapeText(platform.url)+'" target="_blank" rel="noopener noreferrer">Open '+escapeText(platform.label)+' upload</a>' +
+        '<button type="button" class="button" data-action="toggle-posted" data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">'+(marked?'Undo mark':'Mark posted')+'</button></div></div>';
+    }).join('');
+    return '<section class="panel publish-clip"><div class="panel-head"><div><h2 dir="auto">'+escapeText(clip.title || 'Approved clip')+'</h2><p class="hint">QC passed · editorial approval recorded</p></div><a class="button dark" href="/media/'+escapeText(p.id)+'/'+escapeText(clip.id)+'/export" download="'+escapeText((clip.title || 'clip').replace(/[^a-z0-9_-]+/gi,'-'))+'.mp4">Download MP4</a></div>' +
+      '<div class="publish-clip-body">'+(rows || '<p class="hint">Add publishing destinations above to prepare this clip for multiple accounts.</p>')+'</div></section>';
+  }).join('');
+  const heading=titleBar('Publishing desk',meta([p.name,approved.length+' approved clips',state.destinations.length+' destinations']));
+  const form='<form id="destination-form" class="publish-add">'+formField('Platform','<select name="platform">'+options({tiktok:'TikTok',instagram:'Instagram',facebook:'Facebook Page',youtube:'YouTube',threads:'Threads'},'tiktok')+'</select>')+
+    formField('Account name or handle','<input name="label" required maxlength="80" placeholder="@brandhandle or Page name" autocomplete="off">')+
+    '<button class="button primary">＋ Add destination</button></form>';
+  const safety='<p class="hint publish-note">Manual handoff: ClipOps prepares the video and account-specific caption, then opens the platform. You choose the account in that platform and confirm the post there. “Marked posted” is your own checklist entry, not platform verification. No passwords, cookies, access tokens or automated engagement are handled here.</p>';
+  const clipContent=approved.length ? clips : '<section class="panel">'+empty('No approved clips ready','Only rendered clips that passed QC and received explicit editorial approval appear here. Open Review & delivery to approve a clip.')+'</section>';
+  return heading+'<section class="panel publish-accounts"><div class="panel-head"><div><h2>Publishing destinations</h2><p class="hint">Save shortcuts for the accounts you are authorised to operate.</p></div><span class="badge">'+state.destinations.length+' saved</span></div><div class="publish-account-list">'+accountRows+'</div><div class="publish-add-wrap">'+form+'</div></section>'+safety+'<div class="publish-clips">'+clipContent+'</div>';
+}
+
 function draw() {
   setNav();
   const main = $('#main');
@@ -308,6 +363,7 @@ function draw() {
   if (state.view === 'projects') main.innerHTML = library();
   else if (!state.project) main.innerHTML = titleBar(names[state.view], '') + `<section class="panel empty-studio">${empty('Choose a project','Import footage or select a project in the library.',`<a href="#projects" class="button">Project library</a>`)}</section>`;
   else if (state.view === 'exports') main.innerHTML = exportsPage();
+  else if (state.view === 'publish') main.innerHTML = publishingPage();
   else { main.innerHTML = desk(); bindVideo(); drawTab(); syncAmbient(); }
 }
 function bindVideo(requestedTime=null, fullSource=false) {
@@ -638,6 +694,15 @@ async function onSubmit(form, submitter) {
       if (!ids.length) throw new Error('Choose at least one candidate.');
       return renderRequest(ids);
     }
+    case 'destination-form': {
+      const platform=String(data.platform||'');
+      const label=String(data.label||'').trim();
+      if (!publishPlatforms[platform] || !label || label.length>80) throw new Error('Choose a supported platform and enter an account label.');
+      if (state.destinations.length>=30) throw new Error('Keep no more than 30 publishing shortcuts in this browser.');
+      if (state.destinations.some(item => item.platform===platform && item.label.toLocaleLowerCase()===label.toLocaleLowerCase())) throw new Error('That destination is already saved.');
+      const id=(crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(16)+Math.random().toString(16).slice(2)).replace(/[^a-z0-9]/gi,'');
+      state.destinations.push({id,platform,label}); persistPublishing(); draw(); notice('Publishing destination saved in this browser.'); return;
+    }
     case 'purge-form': {
       await api(projectUrl('purge'),{confirm_name:data.confirm_name});
       closeDialog(); state.project = null; state.clipId = null; state.projects = await api('/api/projects'); location.hash = 'projects'; notice('Local project deleted.'); return;
@@ -678,6 +743,26 @@ document.addEventListener('click', async event => {
     }
     switch (node.dataset.action) {
       case 'fallbacks': await showFreeFallbacks(); break;
+      case 'remove-destination': {
+        const id=node.dataset.destination;
+        state.destinations=state.destinations.filter(item => item.id!==id);
+        for (const key of Object.keys(state.publishMarks)) if (key.endsWith(':'+id)) delete state.publishMarks[key];
+        for (const key of Object.keys(state.publishCaptions)) if (key.endsWith(':'+id)) delete state.publishCaptions[key];
+        persistPublishing(); draw(); notice('Publishing shortcut removed. No platform account was disconnected.'); break;
+      }
+      case 'copy-caption': {
+        const key=node.dataset.clip+':'+node.dataset.destination;
+        const field=document.querySelector('[data-publish-caption][data-clip="'+CSS.escape(node.dataset.clip)+'"][data-destination="'+CSS.escape(node.dataset.destination)+'"]');
+        if (!field) throw new Error('Caption field not found.');
+        try { await navigator.clipboard.writeText(field.value); notice('Caption copied.'); }
+        catch { field.focus(); field.select(); notice('Select the caption and copy it manually.'); }
+        break;
+      }
+      case 'toggle-posted': {
+        const key=node.dataset.clip+':'+node.dataset.destination;
+        if (state.publishMarks[key]) delete state.publishMarks[key]; else state.publishMarks[key]=true;
+        persistPublishing(); draw(); notice(state.publishMarks[key] ? 'Marked as posted by you. ClipOps has not verified the live post.' : 'Manual post mark removed.'); break;
+      }
       case 'ambient':
         state.ambient = !state.ambient;
         try { localStorage.setItem('clipops-ambient-video',state.ambient ? 'on' : 'off'); }
@@ -749,6 +834,11 @@ document.addEventListener('click', async event => {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && $('#video')) $('#video').controls = false; });
 document.addEventListener('input', event => {
   if (event.target.id === 'search') { state.query = event.target.value; state.page = 0; $('#transcript-list').innerHTML = transcriptList(); }
+  if (event.target.matches('[data-publish-caption]')) {
+    const key=event.target.dataset.clip+':'+event.target.dataset.destination;
+    state.publishCaptions[key]=event.target.value;
+    try { localStorage.setItem('clipops-publish-captions',JSON.stringify(state.publishCaptions)); } catch { /* Caption edits remain usable for this open page. */ }
+  }
 });
 document.addEventListener('change', event => {
   if (event.target.id === 'filter') { state.filter = event.target.value; $('#candidates').innerHTML = candidateRows(); }
