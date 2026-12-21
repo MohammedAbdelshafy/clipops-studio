@@ -221,6 +221,40 @@ def main():
                 assert all('input' not in name.lower() for name in files)
             print('Approval-verified MP4/SRT/VTT batch ZIP passed',flush=True)
             print('Rejected preapproval export, attribution, rejection, rights gate and three approved downloads passed',flush=True)
+
+            # Multi-account publishing remains a local, human-confirmed handoff:
+            # add shortcuts, prepare distinct captions, open official upload URLs,
+            # and track the user's own confirmation without claiming API verification.
+            page.get_by_role('link',name='Publishing').click()
+            expect(page.get_by_role('heading',name='Publishing desk')).to_be_visible()
+            expect(page.get_by_text('QC passed · editorial approval recorded')).to_be_visible()
+            form = page.locator('#destination-form')
+            form.locator('[name="platform"]').select_option('tiktok')
+            form.locator('[name="label"]').fill('@moevirals')
+            form.get_by_role('button',name='Add destination').click()
+            expect(page.get_by_text('@moevirals')).to_be_visible()
+            form = page.locator('#destination-form')
+            form.locator('[name="platform"]').select_option('tiktok')
+            form.locator('[name="label"]').fill('@mbm_clips')
+            form.get_by_role('button',name='Add destination').click()
+            expect(page.locator('.publish-target')).to_have_count(2)
+            expect(page.locator('.publish-target a',name='Open TikTok upload').first).to_have_attribute(
+                'href','https://www.tiktok.com/upload?lang=en')
+            captions = page.locator('[data-publish-caption]')
+            captions.nth(0).fill('Account-specific caption for Moe')
+            captions.nth(1).fill('Different caption for MBM')
+            stored = page.evaluate('''() => JSON.parse(localStorage.getItem('clipops-publish-captions'))''')
+            assert 'Account-specific caption for Moe' in stored.values()
+            assert 'Different caption for MBM' in stored.values()
+            page.get_by_role('button',name='Mark posted').first.click()
+            expect(page.locator('.publish-target .badge.good')).to_contain_text('Marked posted by you')
+            destinations = page.evaluate('''() => JSON.parse(localStorage.getItem('clipops-publish-destinations'))''')
+            assert len(destinations) == 2 and all('token' not in str(item).lower() for item in destinations)
+            with page.expect_download() as publish_download:
+                page.get_by_role('link',name='Download MP4').click()
+            assert publish_download.value.failure() is None
+            assert publish_download.value.path().stat().st_size > 0
+            print('Publishing desk: multiple TikTok destination shortcuts, independent captions, local checklist and approved MP4 download passed',flush=True)
             page.get_by_role('link',name='Review desk').click()
             page.set_viewport_size({'width':390,'height':844})
             expect(page.get_by_role('heading',name='The editing room',exact=True)).to_be_visible()
