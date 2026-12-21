@@ -12,6 +12,10 @@ on:
       - '.github/workflows/android-pocket-apk.yml'
   workflow_dispatch:
 
+concurrency:
+  group: clipops-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -143,55 +147,58 @@ jobs:
             --package "system-images;android-${API_LEVEL};google_apis;x86_64" \
             --device "pixel_2"
 
-          "$EMULATOR_BIN" -avd "clipops-api-${API_LEVEL}" \
+          "$EMULATOR_BIN" -avd "clipops-api-\${API_LEVEL}" \
             -no-window -no-audio -no-boot-anim -no-snapshot -no-snapshot-save \
             -gpu swiftshader_indirect -camera-back none -camera-front none -accel on \
+            -prop "persist.sys.locale=\${LOCALE}" \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           EMULATOR_PID=$!
+          export ANDROID_SERIAL=emulator-5554
           cleanup() {
             adb emu kill >/dev/null 2>&1 || true
             kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+            wait "$EMULATOR_PID" 2>/dev/null || true
           }
           trap cleanup EXIT
 
-          adb wait-for-device
-          booted=0
-          for attempt in $(seq 1 90); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-              booted=1
-              break
-            fi
-            sleep 2
-          done
-          test "$booted" = "1"
+          # Bound every boot check so a broken emulator fails with evidence
+          # instead of leaving an unbounded adb wait in a hosted runner.
+          wait_for_boot() {
+            for attempt in $(seq 1 180); do
+              if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+                echo "Android emulator process exited before boot completed" >&2
+                tail -n 160 "$RUNNER_TEMP/emulator.log" >&2 || true
+                return 1
+              fi
+              BOOTED="$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$BOOTED" = "1" ]; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Timed out waiting for Android emulator to boot" >&2
+            tail -n 160 "$RUNNER_TEMP/emulator.log" >&2 || true
+            adb logcat -d -t 1200 >&2 || true
+            return 1
+          }
 
-          # Android Developers' documented emulator locale procedure.
-          adb shell "setprop persist.sys.locale '${LOCALE}'; stop; sleep 5; start"
-          adb wait-for-device
-          booted=0
-          for attempt in $(seq 1 90); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-              booted=1
-              break
-            fi
-            sleep 2
-          done
-          test "$booted" = "1"
+          adb start-server
+          wait_for_boot
           ACTUAL_LOCALE="$(adb shell getprop persist.sys.locale | tr -d '\r')"
-          echo "Requested locale: ${LOCALE}; actual locale: ${ACTUAL_LOCALE}"
-          test "$ACTUAL_LOCALE" = "${LOCALE}"
+          echo "Requested locale: \${LOCALE}; actual locale: \${ACTUAL_LOCALE}"
+          test "$ACTUAL_LOCALE" = "\${LOCALE}"
 
           adb install -r dist/app-debug.apk
           adb shell am start -W -n \
             com.mbm.clipops.studio/com.mbm.clipops.pocket.MainActivity
           sleep 3
-          adb shell uiautomator dump /sdcard/clipops-window.xml
+          timeout 30 adb shell uiautomator dump /sdcard/clipops-window.xml
           adb pull /sdcard/clipops-window.xml evidence/window.xml
           adb exec-out screencap -p > evidence/screenshot.png
           adb logcat -d -t 2500 > evidence/logcat.txt
           {
-            echo "api_level=${API_LEVEL}"
-            echo "locale=${ACTUAL_LOCALE}"
+            echo "api_level=\${API_LEVEL}"
+            echo "locale=\${ACTUAL_LOCALE}"
             echo "package=com.mbm.clipops.studio"
             adb shell getprop ro.build.version.release
             adb shell wm size
