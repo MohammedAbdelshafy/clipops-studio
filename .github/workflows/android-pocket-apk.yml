@@ -110,7 +110,14 @@ jobs:
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
 
+          set +e
           yes | "$SDKMANAGER" --licenses >/dev/null
+          LICENSE_RESULTS=( "${PIPESTATUS[@]}" )
+          set -e
+          if [ "${LICENSE_RESULTS[1]}" -ne 0 ]; then
+            echo "Android SDK licence acceptance failed (sdkmanager exit ${LICENSE_RESULTS[1]})" >&2
+            exit "${LICENSE_RESULTS[1]}"
+          fi
           "$SDKMANAGER" --install \
             "platforms;android-${API_LEVEL}" \
             "system-images;android-${API_LEVEL};google_apis;x86_64" \
