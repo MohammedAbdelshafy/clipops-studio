@@ -247,7 +247,9 @@ def main():
             assert 'Account-specific caption for Moe' in stored.values()
             assert 'Different caption for MBM' in stored.values()
             page.get_by_role('button',name='Mark posted').first.click()
-            expect(page.locator('.publish-target .badge.good')).to_contain_text('Marked posted by you')
+            expect(page.get_by_role('button',name='Undo mark')).to_be_visible()
+            marks = page.evaluate('''() => JSON.parse(localStorage.getItem('clipops-publish-marks'))''')
+            assert any(marks.values())
             destinations = page.evaluate('''() => JSON.parse(localStorage.getItem('clipops-publish-destinations'))''')
             assert len(destinations) == 2 and all('token' not in str(item).lower() for item in destinations)
             with page.expect_download() as publish_download:
