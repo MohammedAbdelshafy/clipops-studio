@@ -51,7 +51,7 @@ Current HP preflight (2026-12-21): Windows 11 Home, Intel i7-10510U, 15.8 GB RAM
 Use locale settings to test operating-system configuration and RTL compatibility only. The current native `MainActivity.kt` builds English text in code and contains no Arabic string-resource set; the emulator matrix does not claim that the native shell is translated. Arabic text shaping and native/web copy should be accepted separately in the connected web Studio on the owner's Samsung.
 
 - `en-US`: English copy, date/number formatting, subtitle line breaks and LTR layout.
-- `ar-EG`: Arabic copy, RTL layout, Arabic shaping, punctuation, numerals and caption rendering.
+- `ar-EG`: system locale and RTL compatibility in the emulator; Arabic copy, shaping, punctuation, numerals and caption rendering must be validated separately in the connected web Studio on the real handset.
 
 Do not alter GPS, IP, SIM identity or platform account region. For authentic US/Egypt distribution, compare platform-provided audience-country and reach analytics, use locally relevant editorial hooks, and collaborate with genuine creators/viewers in each target market.
 
