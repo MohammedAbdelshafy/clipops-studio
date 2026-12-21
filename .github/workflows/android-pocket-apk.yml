@@ -12,6 +12,10 @@ on:
       - '.github/workflows/android-pocket-apk.yml'
   workflow_dispatch:
 
+concurrency:
+  group: clipops-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -65,3 +69,153 @@ jobs:
             android/app/build/outputs/apk/debug/SHA256SUMS.txt
           retention-days: 14
           if-no-files-found: error
+
+
+  # Separate hosted emulator VMs give a genuine QA device matrix without
+  # installing emulators on the low-storage developer laptop.
+  android-emulator-smoke:
+    name: "Android ${{ matrix.api-level }} / ${{ matrix.locale }}"
+    needs: android-apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - api-level: 29
+            locale: en-US
+          - api-level: 29
+            locale: ar-EG
+          - api-level: 35
+            locale: en-US
+          - api-level: 35
+            locale: ar-EG
+    steps:
+      - name: Download the exact APK built by this workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: ClipOps-Studio-Hybrid-APK
+          path: dist
+
+      - name: Boot isolated Android emulator and smoke-test ClipOps
+        env:
+          API_LEVEL: ${{ matrix.api-level }}
+          LOCALE: ${{ matrix.locale }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(dirname "$SDKMANAGER"):$PATH"
+
+          # Each matrix job is its own ephemeral hosted VM. Require KVM so
+          # the test cannot silently degrade into a very slow software VM.
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+
+          set +e
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          LICENSE_RESULTS=( "${PIPESTATUS[@]}" )
+          set -e
+          if [ "${LICENSE_RESULTS[1]}" -ne 0 ]; then
+            echo "Android SDK licence acceptance failed (sdkmanager exit ${LICENSE_RESULTS[1]})" >&2
+            exit "${LICENSE_RESULTS[1]}"
+          fi
+          "$SDKMANAGER" --install \
+            "platforms;android-${API_LEVEL}" \
+            "system-images;android-${API_LEVEL};google_apis;x86_64" \
+            "emulator" "platform-tools" >/dev/null
+
+          # Resolve the SDK Manager install location explicitly instead of
+          # relying on PATH when the runner image has multiple SDK roots.
+          EMULATOR_BIN="$(find "$ANDROID_HOME" -type f -name emulator -perm /111 -print -quit)"
+          if [ -z "$EMULATOR_BIN" ]; then
+            echo "Android emulator executable was not found under ANDROID_HOME=$ANDROID_HOME" >&2
+            find "$ANDROID_HOME" -maxdepth 4 -type f -name emulator -print >&2 || true
+            exit 1
+          fi
+          export PATH="$(dirname "$EMULATOR_BIN"):$PATH"
+          "$EMULATOR_BIN" -accel-check
+
+          EXPECTED_SHA="$(awk 'NR==1 {print $1}' dist/SHA256SUMS.txt)"
+          ACTUAL_SHA="$(sha256sum dist/app-debug.apk | awk '{print $1}')"
+          test "$EXPECTED_SHA" = "$ACTUAL_SHA"
+
+          echo "no" | avdmanager create avd --force \
+            --name "clipops-api-${API_LEVEL}" \
+            --package "system-images;android-${API_LEVEL};google_apis;x86_64" \
+            --device "pixel_2"
+
+          "$EMULATOR_BIN" -avd "clipops-api-${API_LEVEL}" \
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-snapshot-save \
+            -gpu swiftshader_indirect -camera-back none -camera-front none -accel on \
+            -prop "persist.sys.locale=${LOCALE}" \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          export ANDROID_SERIAL=emulator-5554
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || true
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+            wait "$EMULATOR_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          # Bound every boot check so a broken emulator fails with evidence
+          # instead of leaving an unbounded adb wait in a hosted runner.
+          wait_for_boot() {
+            for attempt in $(seq 1 180); do
+              if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+                echo "Android emulator process exited before boot completed" >&2
+                tail -n 160 "$RUNNER_TEMP/emulator.log" >&2 || true
+                return 1
+              fi
+              BOOTED="$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$BOOTED" = "1" ]; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Timed out waiting for Android emulator to boot" >&2
+            tail -n 160 "$RUNNER_TEMP/emulator.log" >&2 || true
+            adb logcat -d -t 1200 >&2 || true
+            return 1
+          }
+
+          adb start-server
+          wait_for_boot
+          ACTUAL_LOCALE="$(adb shell getprop persist.sys.locale | tr -d '\r')"
+          echo "Requested locale: ${LOCALE}; actual locale: ${ACTUAL_LOCALE}"
+          test "$ACTUAL_LOCALE" = "${LOCALE}"
+
+          adb install -r dist/app-debug.apk
+          adb shell am start -W -n \
+            com.mbm.clipops.studio/com.mbm.clipops.pocket.MainActivity
+          sleep 3
+          timeout 30 adb shell uiautomator dump /sdcard/clipops-window.xml
+          adb pull /sdcard/clipops-window.xml evidence/window.xml
+          adb exec-out screencap -p > evidence/screenshot.png
+          adb logcat -d -t 2500 > evidence/logcat.txt
+          {
+            echo "api_level=${API_LEVEL}"
+            echo "locale=${ACTUAL_LOCALE}"
+            echo "package=com.mbm.clipops.studio"
+            adb shell getprop ro.build.version.release
+            adb shell wm size
+          } > evidence/device.txt
+
+          grep -q 'CLIPOPS' evidence/window.xml
+          grep -q 'Open FULL Studio on laptop' evidence/window.xml
+          grep -q 'Choose a video from your phone' evidence/window.xml
+          grep -q 'Offline Pocket' evidence/window.xml
+
+      - name: Preserve emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: "ClipOps-Emulator-API-${{ matrix.api-level }}-${{ matrix.locale }}"
+          path: |
+            evidence/
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: warn
+          retention-days: 7
