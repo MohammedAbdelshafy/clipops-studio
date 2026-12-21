@@ -84,3 +84,6 @@ A QA lane is ready only when:
 - GitHub-hosted runners: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 - GitHub Actions billing: https://docs.github.com/en/billing/concepts/product-billing/github-actions
 - ClipOps hybrid Android implementation: https://github.com/MohammedAbdelshafy/clipops-studio/tree/main/android
+
+
+Latest harness note (2026-12-21): shell interpolation in the emulator launch command is now verified to expand API level and locale variables before AVD launch. 
