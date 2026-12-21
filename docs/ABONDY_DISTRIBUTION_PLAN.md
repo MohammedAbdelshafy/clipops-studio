@@ -449,3 +449,37 @@ No vendor, emulator, scheduler or model can guarantee one billion views or a ban
 ### Immediate implementation task
 
 On the currently available local Windows or WSL2 host, run a read-only hardware/software preflight first. Only after confirming available space and virtualization should the AVD be installed. Do not install to the inaccessible university lab PC or alter existing project/runtime configurations without an actual connected session and explicit verification.
+
+
+### 9. Live preflight and existing account baseline — December 21, 2026
+
+A read-only Desktop Commander preflight was run against the currently online Windows host **DESKTOP-HMFV0F8**:
+
+| Check | Result | Consequence |
+|---|---|---|
+| Host | HP ENVY x360 15-dr1xxx, Intel i7-10510U | Existing workstation |
+| RAM | 15.8 GB | Keep first AVD to one instance |
+| Windows C: free | 9.5 GB | Do not download Android images into Windows system drive |
+| Windows CPU firmware virtualization query | Reported false in Win32_Processor | Needs BIOS/Windows administrator-level verification |
+| Windows HypervisorPresent | True | A hypervisor is present, but does not prove Android acceleration is ready |
+| Ubuntu WSL2 filesystem | 949 GB free | Better SDK storage target |
+| WSL2 CPU flags | Intel vmx visible; /dev/kvm exists; system-detect-virt reports WSL | Linux kernel exposes KVM device; verify that emulator can use it before large download |
+| Java / Android SDK / adb / emulator / Appium | Not installed in host or WSL Ubuntu | Fresh SDK setup required |
+| University lab PC | Offline, last seen ~356 hours ago | Cannot install or run it now |
+
+No packages, Android images, emulators or hypervisor configuration were changed during this preflight. The next safe technical step is an *accelerator capability smoke* from Ubuntu WSL2 and a temporary SDK location on its VHDX. Only after this succeeds should SDK packages/system image be downloaded. Avoid consuming C: storage.
+
+Existing Metricool brand **bigmoeshafy** (brand ID 6985395; timezone Africa/Cairo) has TikTok @moevirals and YouTube channel ID UCknUgK7LEQOoXk_44juSfzw connected. Metrics requested for Dec 14–21, 2026:
+- TikTok: 0 published videos / 0 views / 0 likes / 0 comments / 0 shares / 0 reach; country-demographic rows were not returned.
+- YouTube: channel's evolution showed 1 subscriber snapshot on several days, and 0 new videos published in the period / 0 video views. Country demographic rows were not returned.
+- These are the metrics returned by Metricool for this date range, not a platform account ban or proof of no lifetime activity. No Instagram brand was listed in this Metricool brand response.
+
+Meta's official Instagram Account Insights documentation (updated Dec 17, 2026) provides `follower_demographics_percentage` / `reached_audience_demographics` country breakdowns for eligible professional accounts, but demographic outputs are withheld below 100 followers or below 100 reached accounts during the timeframe; country values are estimates and only top 45 returned. This is the cleanest route to measuring authentic US/Egypt audience mix once an eligible Instagram professional account is connected.
+
+### 10. Next exact technical test
+
+From the existing Ubuntu WSL2 distro, run an emulator capability smoke in this order:
+1. Check `/dev/kvm` read/write access under the actual user, `kvm-ok` if available, and Android Emulator acceleration diagnostics after installing only the emulator binary/platform-tools.
+2. If usable, put SDK_HOME and AVD_HOME inside the Ubuntu WSL VHDX (not C:) and install one Google APIs x86_64 image.
+3. If acceleration fails or performance is poor, stop: use a physical Android handset for QA or ask an administrator to enable supported hypervisor features. Do not spin up multiple slow, unaccelerated AVDs.
+4. The university PC remains the next candidate only when it comes online and hardware virtualization is verifiably enabled.
