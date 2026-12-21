@@ -483,3 +483,17 @@ From the existing Ubuntu WSL2 distro, run an emulator capability smoke in this o
 2. If usable, put SDK_HOME and AVD_HOME inside the Ubuntu WSL VHDX (not C:) and install one Google APIs x86_64 image.
 3. If acceleration fails or performance is poor, stop: use a physical Android handset for QA or ask an administrator to enable supported hypervisor features. Do not spin up multiple slow, unaccelerated AVDs.
 4. The university PC remains the next candidate only when it comes online and hardware virtualization is verifiably enabled.
+
+
+### 11. Second host check and KVM permission gate — December 21, 2026 (continued)
+
+A second read-only check clarified the storage layout and the remaining prerequisite:
+
+- Windows C: has **9.4 GB physically free**. WSL's Ubuntu root filesystem shows 949 GB free inside its virtual disk, but it is backed by the same C: volume (C: mounted at /mnt/c also reports 9.4 GB free). Do not interpret WSL's virtual free capacity as independent physical storage.
+- The previously used A: Dev Drive is not currently mounted (A: path not found); do not install to it until it is reattached and verified.
+- The only Android-related directory on Windows is C:\Program Files\Android\openjdk\jdk-21.0.8, which provides Java 21. There is no Android Studio, SDK, adb, emulator, or Appium install at the checked paths.
+- WSL Ubuntu exposes /dev/kvm as root:kvm with mode 0660, and Intel VT-x is visible. The actual user shafy1 is not in the kvm group, so it cannot read or write /dev/kvm yet.
+- A privileged group-change command was prepared and surfaced for explicit Desktop Commander approval. It has not been verified as executed; do not assume KVM access has been granted. After approval, verify id, test -r /dev/kvm, and test -w /dev/kvm in a fresh WSL session.
+- An attempted root invocation using usermod without its absolute path failed because WSL could not locate it. The correctly resolved /usr/sbin/usermod -aG kvm shafy1 command is the one awaiting review. No other system changes have been made.
+
+**Current gate:** do not download Android system images or instantiate an emulator until (1) the kvm group change is completed and read/write access is verified, and (2) an independent storage volume is attached or sufficient Windows C: space is recovered. Use one emulator only for QA. The US/Egypt distribution objective remains on the authentic audience track described above.
