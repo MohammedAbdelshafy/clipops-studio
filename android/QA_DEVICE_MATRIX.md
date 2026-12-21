@@ -18,8 +18,8 @@ The complete desktop editor is not ported into the APK. A successful build or em
 
 | Lane | Device capacity | OS / locale coverage | What it verifies | Gate |
 |---|---:|---|---|---|
-| Owner's Samsung handset | 1 physical device | Installed Android version; test `en-US` and `ar-EG` language/region settings | Actual install, Chrome Custom Tabs, file picker, download/export, Arabic text display, media codec and offline trim | Primary acceptance device; record exact model and OS at test time |
-| Firebase Test Lab Spark | Up to 10 virtual-device test runs/day per project | Choose supported API 29 minimum plus a current supported API; run separate `en-US` and `ar-EG` locale cases where supported | Repeatable install/startup, layout, orientation, locale and offline-path smoke tests | Only after a test APK and a real test package exist; remain on Spark and do not enable billing |
+| Owner's Samsung handset | 1 physical device | Installed Android version; test `en-US` and `ar-EG` language/region settings | Actual install, Chrome Custom Tabs, file picker, download/export, real-device codecs and offline trim; the native shell is currently English-only, so Arabic shaping must be checked in the connected web Studio | Primary acceptance device; record exact model and OS at test time |
+| GitHub Actions hosted emulator matrix | 4 ephemeral emulators in parallel | API 29 and API 35, each with `en-US` and `ar-EG` system locale | APK hash verification, install, launch, native home-screen text checks, UI hierarchy, screenshot and log capture | Implemented in the PR workflow; hosted jobs are disposable and are not a persistent fleet |\n| Firebase Test Lab Spark | Up to 10 virtual-device test runs/day per project | Choose supported API 29 minimum plus a current supported API; run separate `en-US` and `ar-EG` locale cases where supported | Repeatable install/startup, layout, orientation, locale and offline-path smoke tests | Future optional lane only; keep Spark and do not enable billing |
 | HP ENVY local AVD | 1 at a time, **not ready** | One `en-US` and one `ar-EG` AVD definition, run sequentially | Fast local UI regression after hardware acceleration and storage gates pass | Do not install yet: only 9.2 GB free on C:; Windows currently reports virtualization firmware disabled; no SDK/emulator installed |
 | 64 GB university PC | Planning target: 2–4 concurrent AVDs, **unverified** | Same API/locale matrix, expanded only after a one-device baseline | Parallel regression once hardware, disk, host OS and temperature/performance are measured | Device currently offline; inventory it before installing anything |
 
@@ -48,7 +48,7 @@ Current HP preflight (2026-12-21): Windows 11 Home, Intel i7-10510U, 15.8 GB RAM
 
 ## Regional test cases: locale is not geography
 
-Use locale settings to test user-facing behavior only:
+Use locale settings to test operating-system configuration and RTL compatibility only. The current native `MainActivity.kt` builds English text in code and contains no Arabic string-resource set; the emulator matrix does not claim that the native shell is translated. Arabic text shaping and native/web copy should be accepted separately in the connected web Studio on the owner's Samsung.
 
 - `en-US`: English copy, date/number formatting, subtitle line breaks and LTR layout.
 - `ar-EG`: Arabic copy, RTL layout, Arabic shaping, punctuation, numerals and caption rendering.
@@ -59,7 +59,7 @@ Do not alter GPS, IP, SIM identity or platform account region. For authentic US/
 
 Firebase Test Lab Spark currently lists up to 10 virtual-device and 5 physical-device test runs per project per day. Android Device Streaming has a separate 30-minute no-cost monthly allowance. These quotas are project-wide and shared by testing APIs. Test Lab is scheduled for retirement on 2027-09-30, so keep tests, device selections and result exports portable. Do not enable Google Cloud billing or adopt a paid replacement without a separate budget approval.
 
-GitHub Actions uses the standard `ubuntu-24.04` runner for this repository's public-repo APK workflow. GitHub documents standard hosted runner usage as free for public repositories. The workflow is a build/verification runner; it is not an Android phone farm and does not produce social views.
+GitHub Actions uses standard `ubuntu-24.04` runners for the public-repo APK build plus four isolated Android emulator jobs. GitHub documents standard hosted runner usage as free for public repositories. Each matrix job is a fresh, temporary Android QA device; this is not a persistent phone fleet and does not produce social views or engagement.
 
 ## Acceptance gates
 

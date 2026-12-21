@@ -555,3 +555,13 @@ The Android workflow's `pull_request.paths` filter includes `android/**`; the ne
 
 No AVD, Android SDK, Java, Firebase project, billing account, Tailscale setting or public endpoint was installed or enabled on the HP. The university lab machine remains offline. Firebase Test Lab is still a future no-cost QA option only after a real APK/test package is available; no test matrix was launched and billing was not enabled.
 
+
+
+### 15. Four-lane Android emulator smoke matrix — December 21, 2026
+
+Extended `.github/workflows/android-pocket-apk.yml` on the isolated research PR with a four-job matrix: API 29/en-US, API 29/ar-EG, API 35/en-US and API 35/ar-EG. Each job uses its own standard hosted `ubuntu-24.04` VM, verifies the exact APK SHA-256, installs the Android SDK image, requires usable KVM acceleration, creates one disposable AVD, changes the system locale using the Android developer-documented emulator procedure, installs and launches the app, checks key home-screen labels, and uploads screenshot/UI/log evidence. The matrix is capped at four concurrent jobs and uses no third-party emulator action.
+
+This is now the practical no-install/no-local-disk route to four simultaneous **QA** devices. It is not a persistent device farm, does not test real handset hardware codecs, cannot validate the private Tailscale/Cloud Shell backend from the owner-only network, and does not simulate social viewers or geographic audience signals. The current app shell is English-only; the ar-EG lane tests locale/RTL compatibility, not Arabic translation or caption shaping. Those checks still require the connected web Studio and the owner's Samsung.
+
+The matrix is implemented but still needs a completed green run and all four device artifacts before it can be called verified. Keep the Samsung acceptance and future Firebase Spark path as separate layers. No paid action was used and no billing was enabled.
+
