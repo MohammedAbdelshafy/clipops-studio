@@ -196,3 +196,256 @@ Important clauses for MBM:
 **Pilot gate:** Before any brand campaign, get written answers from Abondy on poster-country mix, Egyptian poster availability, exact content/music license responsibility, disclosure behavior, poster consent and revocation, takedown speed, post/account restrictions, Brand Terms and creator non-circumvention. Obtain the exact brand-side Terms and privacy/data-processing terms; the poster agreement alone is insufficient.
 
 Source: https://abondy.app/poster-agreement (official Abondy Poster Agreement; full text last updated 2026-12-20).
+
+
+
+## Free Regional Reach Lab — Android QA, Creator Distribution and Abondy Replacement
+
+**Research date:** 2026-12-21  
+**Implementation stance:** local-first, $0 pilot budget, read-only analytics first, no account farms, no fake engagement, no publication before explicit editorial approval.
+
+### Executive decision
+
+Do not build an emulator swarm intended to simulate US or Egyptian users, watch videos, follow accounts, like/comment, or create fake distribution. That is not a trustworthy growth channel, cannot guarantee recommended geography, and conflicts with platform rules and Abondy's own poster terms.
+
+Build a free **Regional Reach Lab** with three separate lanes:
+
+1. **Android Device QA Lab** — one or two Android Virtual Devices (AVDs) for app compatibility, content preview, UI regression and device screenshots. It does not log into account fleets, create identities or generate views.
+2. **Organic Creative Intelligence** — public short-form outlier research, trend scans in US and Egypt, original hooks/angles, content-specific localization and per-channel analytics.
+3. **Real Distribution** — owned-account publishing only where the platform and publishing product permit the precise use case; real opt-in creators/posters for regional distribution. No fake accounts or synthetic engagement.
+
+ClipOps remains the editing/review core; connected Metricool and vidIQ integrations are already available for connected-brand analytics/scheduling and YouTube/video intelligence. Do not create a second scheduler or deploy a paid server unless existing local/connected capability is insufficient.
+
+### 1. Abondy reverse-engineering — feature-by-feature
+
+Abondy combines several independent products. Re-create only the capabilities that are useful and contractually portable:
+
+| Abondy capability | Our clean equivalent | Decision |
+|---|---|---|
+| Brand video intake | ClipOps private media library and source manifest | Build locally |
+| AI video variations | ClipOps recipes + licensed AI generation when needed | Build; optional generator |
+| Hook/format selection | Public creator outlier research + transcript/visual analysis | Build read-only |
+| Campaign brief | MBM campaign/project manifest | Build |
+| Poster pool | Opt-in creator/affiliate CRM, with human contracts | Build small verified roster |
+| Platform dispatch | Metricool where account/platform is supported; native platform tools otherwise | Reuse connected tools |
+| TikTok owned-account upload | Official audited/approved workflow only if eligible; do not assume Direct Post is available for an internal utility | Verify / native manual flow |
+| Post-level verification | Post URL + platform-native analytics snapshot | Build |
+| Creator payout | Contract/invoice/verified-post ledger | Build transparently |
+| Credits and usage | Cost ledger per render, API call, post and creator | Build |
+| Country performance | Actual account analytics, location breakdowns, UTM/lead attribution | Build |
+| Automated mass posts | Not needed for pilot | Avoid |
+| Fake engagement / virtual viewer farm | No compliant business value | Do not build |
+
+#### Abondy brand terms, pricing and risks
+
+Official Brand Terms page last updated 2026-12-17 and Poster Agreement last updated 2026-12-20 were inspected.
+
+- Plans shown: Pro $200/month (12,000 base credits + 2,000 first-month bonus; 250 base posts + 50 bonus); Ultra $1,000/month (50,000 base credits + 25,000 first-month bonus; 1,250 base posts + 625 bonus).
+- API pack: $250 for 12,500 credits; $500 for 26,250; $1,000 for 55,000.
+- API docs: 50 credits per post, 5 per variation. Monthly plans list 40 credits per post. Plan credits expire at the next monthly allocation; pack credits expire 30 days after purchase; undelivered posts within 72 hours return credits (not cash).
+- Optional auto top-up can charge a saved card up to three times/day; keep it disabled. Monthly plans renew automatically until cancelled. Payments are generally non-refundable in cash.
+- Brand Terms state platform account risks are borne by users/posters; platforms may limit, demonetize, strike, suspend or delete accounts even if parties believe they complied. The agreement disclaims compensation for these effects.
+- Poster accounts must be owned and controlled by their individual owner; accounts may not be purchased, rented, borrowed or shared. Bots, automation, purchased views/engagement, VPN/country falsification and fake accounts are explicitly treated as fraud or forbidden.
+- Posts are automatically published to connected poster accounts while the poster app is enabled, subject to daily caps; the brand should not assume a separate approval for every post.
+- Paid posts are advertising; required disclosures and branded-content labels need to be pre-agreed and verified.
+- Posters cannot reuse campaign videos/data or train AI on them; 12-month restrictions also apply to certain direct brand relationships. This creates meaningful lock-in risk for MBM.
+- Before any Abondy purchase, obtain written answers on US/Egypt poster availability and mix, creator consent/revocation, content/music rights, platform account risk, disclosure behavior, client ownership/non-circumvention, takedowns/appeals and data processing.
+
+**Recommendation:** no Abondy subscription or API credits for the pilot. Replicate research, creative generation, controlled publishing, post URL tracking and analytics first. Revisit Abondy only if a client-funded campaign benefits materially from its network and the contract risk is acceptable.
+
+### 2. Free Android virtual-device lab — QA only
+
+#### Best free baseline
+
+- Google Android Studio + Android Emulator/AVD: create one AVD using a Google APIs image. Android's AVD Manager and emulator CLI are the supported route.
+- Android SDK Platform Tools (`adb`) for install, screenshot, logcat, screen record and app control.
+- Appium server + official UiAutomator2 driver for repeatable UI tests.
+- Optional later: DeviceFarmer/STF to present and reserve **actual physical QA devices** in a browser. The old OpenSTF organization is not the active project; development moved to DeviceFarmer. Its coordinator is a test-device lease system, not a social posting engine.
+- Optional container CI: Google's Android Emulator Container Scripts, only if a Linux host exposes KVM. It is a test runner, not a free virtual-phone cloud; it consumes host CPU/RAM/disk.
+- Genymotion Desktop is secondary; cloud offerings are paid/plan-dependent. Do not assume cloud devices are free.
+
+#### Host allocation
+
+- Existing HP ENVY x360: Intel i7-10510U, 16GB RAM, NVIDIA MX250. Good for one AVD at a time, not dozens of full Android emulators.
+- University PC: 64GB RAM but NVIDIA GT 1030; potentially better for a small multi-AVD QA host if hardware virtualization, persistent access and storage are available. Access is intermittent, so do not rely on it as always-on infrastructure.
+- Start with exactly **one** emulator. Measure boot time, CPU, RAM, disk and app stability before considering a second.
+- Keep SDK/AVD data on a fast drive with at least 30–40GB free for downloads and snapshots. Keep test images out of customer-media folders.
+- Verify Intel VT-x/AMD-V and the relevant Hyper-V/WHPX or KVM capability. Do not infer virtualization support from the GPU.
+
+#### Example Ubuntu/WSL2 commands (QA-only)
+
+Install Android command-line tools via Android Studio SDK Manager, accept SDK licenses, install one system image and create an AVD. Google's current documentation points to the Android CLI for AVD lifecycle; the following legacy SDK tools remain documented and useful where already installed.
+
+```bash
+sudo apt update
+sudo apt install -y openjdk-17-jdk adb
+
+# Run after installing Android SDK command-line tools in $ANDROID_HOME
+sdkmanager --licenses
+sdkmanager "platform-tools" "emulator" "cmdline-tools;latest" "platforms;android-35" "system-images;android-35;google_apis;x86_64"
+
+# Create a single QA device
+avdmanager create avd -n ClipOps_QA_API35 -k "system-images;android-35;google_apis;x86_64"
+
+# Start one emulator
+emulator @ClipOps_QA_API35 -no-boot-anim -no-audio
+
+# In another terminal
+adb devices
+adb shell getprop sys.boot_completed
+adb shell screencap -p /sdcard/qa.png
+adb pull /sdcard/qa.png ./qa.png
+```
+
+For Windows, use Android Studio's SDK Manager/Device Manager or the official Windows command-line tools. WSL2 nested virtualization may not be available in every configuration; use Windows Android Studio to run the emulator if WSL2 cannot access the required hypervisor. Keep ADB on loopback/private networks; never expose ADB to the public internet.
+
+#### Appium test-only bootstrap
+
+With Node.js, JDK and Android SDK configured:
+
+```bash
+npm install --global appium
+appium driver install uiautomator2
+appium driver doctor uiautomator2
+appium
+```
+
+Bind Appium to loopback for local QA. First test a demo app or ClipOps companion surface. Do not automate TikTok/Instagram/YouTube viewing, likes, follows, comments or account activity.
+
+### 3. US and Egypt reach — legitimate regional model
+
+A video does not acquire a target audience simply because an emulator's IP/GPS is set to a country. The regional lever is content-audience fit and real distribution, not device spoofing.
+
+#### Two separate creative tracks
+
+**US track**
+- US English, local vocabulary, relevant pricing/examples/problems and US-specific customer proof.
+- US creators/partners and collab posts with clear rights and disclosures.
+- Publish primarily on established accounts whose actual analytics already show US audiences.
+- Use time zones and posting windows derived from that account's insights, not a universal schedule.
+- Country-coded UTM links and landing pages; optimize for qualified leads, not only views.
+
+**Egypt track**
+- Egyptian Arabic voiceover and captions, not literal Modern Standard Arabic translation.
+- Egypt-specific examples, EGP pricing, local offers, real local footage and presenters.
+- Egyptian creators and local collaborations with written consent and usage terms.
+- Timing based on account analytics and audience activity.
+- Lead capture with properly authorized business channels and consent-aware tracking.
+
+#### Platform routes and caveats
+
+| Platform | Safe route | Critical note |
+|---|---|---|
+| Instagram | Metricool where the brand/account is validly connected; Meta Graph API for eligible professional accounts | Meta lists a 100 API-published-post limit over a moving 24-hour period. This is an upper bound, not a target. |
+| TikTok | TikTok Studio/native creator workflow; only use an API if its exact use case is approved | TikTok's current Direct Post guidelines say a utility to upload to accounts you or your team manage is not acceptable. Unaudited apps may be limited to private posts. Do not disguise an internal uploader as something else. |
+| YouTube | YouTube Studio or OAuth-based Data API upload where project permissions allow | Google documents user OAuth for uploads and a default videos.insert quota of 100/day. API verification/restrictions still apply. |
+| Facebook Pages | Metricool or authorized Meta Pages API | Keep Page permissions and branded-content disclosure correct. |
+| X/Threads/LinkedIn | Existing authorized scheduler/native tools | Keep platform-specific API limits and permissions separate. |
+
+Do not use consumer VPN/proxy rotation, GPS spoofing or SIM impersonation to pretend the content originates in a target country. Do not use emulators for watch/like/follow/share/save/comment automation, mass account creation or fake posters. Recruit real US/Egypt creators and evaluate actual country analytics.
+
+### 4. Content engine — research to measurable reach
+
+1. **Discover:** trend scans by country (US/EG), public outlier posts by platform, creator research and Meta Ad Library. Store source URLs, observed time, publish time and any platform-supplied location metadata.
+2. **Benchmark:** compare each post to the same creator's recent posts of the same format and similar age. Prefer views/day and peer median (about eight comparable uploads where available); do not rank only by lifetime views.
+3. **Analyze:** opening 0–3 seconds, premise, narrative structure, retention resets, on-screen text, audio, length, CTA and proof. Distinguish observed features from causal claims.
+4. **Brief:** create a unique country/language-specific angle, not a copy. Attach fact checks, copyright/music/likeness permission and paid disclosure review.
+5. **Produce:** ClipOps recipe, hook options, bilingual captions, framing, subtitles, QC, exact render hash.
+6. **Review:** human approval of exact render, copy, disclosure, account, platform, time and market.
+7. **Publish:** authorized API or native/scheduler route; one approved post per selected account, not blind mass dispatch.
+8. **Measure:** post URL, account, platform, actual audience country breakdown where provided, views vs reach, watch time/retention, saves/shares, qualified leads, attributed revenue, cost and capture time.
+9. **Learn:** build a winning-angle library only from content we own or have rights to analyze and reuse.
+
+Priority MBM content verticals:
+- Clothing/factory/wholesale: fabric and fit demonstrations, factory BTS, style comparisons, transparent price/value explainers, customer proof with consent, buyer FAQs.
+- SMB AI systems: one operational pain per clip, real workflow demos, time saved measured honestly, owner testimonials.
+- Wholesaling: deal-analysis education, comps/rehab/buyer FAQ; no fabricated profit or cash claims.
+- ClipOps: show actual product behavior, before/after edit tests and transparent workflow.
+
+Do not make generic AI voiceover/stock-footage loops the core. Original footage, evidence and perspective are the defensible advantage.
+
+### 5. Connected tooling — reuse before adding services
+
+- **ClipOps Studio:** existing local-first editing/QC/approval pipeline; distribution workspace/CSV fallback already documented. Keep source rights and exact render approvals attached to assets.
+- **Metricool:** connected and installed; inspect Brand Settings and reuse already connected eligible accounts. Start with analytics and scheduled-post inventory; do not publish without exact approval.
+- **vidIQ:** installed; use for YouTube/Shorts research, channel/video performance and transcript/creative learning where connected.
+- **Firecrawl:** public trend and platform intelligence. The last four high-detail Oriane profile lookups were refused for insufficient credits before any provider executed. Avoid repeated costly default/full queries; use basic 2-credit projections for future narrow lookups and only enrich selected creators.
+- **GitHub:** research branch and draft PR #28 already exist. Keep changes separate from `main`.
+- **Railway:** one existing project `spectacular-vitality` is available. No new service is necessary for this pilot; do not deploy or incur costs.
+- **MadeThis:** connector reports no business scope in this context; do not build a second website/offer for this project.
+- **DevMotion:** no projects yet; not required for the pilot because ClipOps owns local rendering.
+- **Creative Claw:** installed; optional generator, may consume credits. Do not use until cost is previewed and separately approved.
+- **Canva:** connected; useful for static covers/templates if needed.
+- **Postiz/Publora:** other connectors exist, but do not add a second scheduler before checking Metricool's existing connection coverage.
+- **Floot:** available as a mobile app builder if a companion QA interface is ever justified; not required for emulator installation.
+
+### 6. $0 implementation sequence
+
+**P0 — inventory and safety**
+- Check Windows virtualization, Android SDK, adb, emulator, free disk, Java and Node.
+- Check whether the 64GB university PC is accessible and has VT-x + a supported hypervisor. Do not treat it as always-on.
+- Inspect Metricool brand connections and eligible networks.
+- No account sign-in on the AVD, no tokens in Git, no purchase, publication or deployment.
+
+**P1 — one Android test AVD**
+- Install SDK Platform Tools, Android Emulator and one Google APIs system image using official SDK Manager.
+- Create `ClipOps_QA_API35`.
+- Run boot, adb, screenshot, logcat and install/uninstall smoke.
+- Record host RAM/disk use and exact commands.
+- Acceptance: reliable boot, private ADB, one screenshot/UI smoke test, clean teardown.
+
+**P2 — local Appium smoke**
+- Install Appium + UiAutomator2 and run `driver doctor`.
+- Test a demo app or ClipOps companion screen.
+- Acceptance: test opens app, checks three UI elements and exits; no platform account operations.
+
+**P3 — first six original assets**
+- Choose one rights-cleared MBM/clothing-brand source video or create a sample.
+- Make three distinct US-English hooks and three Egyptian-Arabic angles (six assets total).
+- Render via ClipOps, QC captions/audio/frame safety, hash each deliverable, record source rights.
+- Obtain approval of exact outputs before any schedule/publish action.
+
+**P4 — regional distribution pilot**
+- Publish via native tools or Metricool only to connected accounts the owner names and expressly approves.
+- Recruit 2–3 real, opt-in creator partners per market if feasible, with written consent, deliverables, disclosures, usage rights, territory, payment and post-retention terms.
+- Start with one post per approved concept; do not mass-dispatch.
+- No paid spend.
+- Capture post URL and actual metrics at 24h and 7d.
+- Acceptance: actual geography and qualified inquiries are measured, not assumed.
+
+**P5 — scale decision**
+Scale a format only if it outperforms its account baseline and drives a measurable conversion signal. If it spikes views but produces no qualified engagement, do not scale. Decide by qualified-lead cost and revenue, not post count.
+
+### 7. Targets — no guarantees
+
+No vendor, emulator, scheduler or model can guarantee one billion views or a ban-proof account. Treat billions as an aspiration, not a forecast. Set a 30-day learning goal:
+- six original assets (three US English, three Egyptian Arabic);
+- two markets;
+- two or three opt-in real creators per market if available;
+- 24-hour and seven-day post snapshots;
+- views and reach distinguished;
+- audience geography recorded only from platform analytics;
+- qualified leads and sales tagged by market;
+- zero missed disclosures, rights issues, fake engagement or account violations.
+
+### 8. Official documentation and repositories
+
+- Android Virtual Devices: https://developer.android.com/studio/run/managing-avds
+- Emulator CLI: https://developer.android.com/studio/run/emulator-commandline
+- ADB: https://developer.android.com/tools/adb
+- Appium quickstart: https://appium.io/docs/en/latest/quickstart/uiauto2-driver/
+- UiAutomator2 driver: https://github.com/appium/appium-uiautomator2-driver
+- Google emulator container scripts: https://github.com/google/android-emulator-container-scripts
+- DeviceFarmer: https://github.com/DeviceFarmer/stf
+- TikTok Direct Post guidelines: https://developers.tiktok.com/doc/content-sharing-guidelines
+- TikTok direct post reference: https://developers.tiktok.com/doc/content-posting-api-reference-direct-post
+- Meta Instagram Content Publishing: https://developers.facebook.com/docs/instagram-platform/content-publishing/
+- YouTube videos.insert: https://developers.google.com/youtube/v3/docs/videos/insert
+- YouTube Data API quota: https://developers.google.com/youtube/v3/determine_quota_cost
+- Instagram Original Content Guidelines: https://creators.instagram.com/original-content-guidelines
+- Abondy Brand Terms: https://abondy.com/terms
+- Abondy Poster Agreement: https://abondy.app/poster-agreement
+
+### Immediate implementation task
+
+On the currently available local Windows or WSL2 host, run a read-only hardware/software preflight first. Only after confirming available space and virtualization should the AVD be installed. Do not install to the inaccessible university lab PC or alter existing project/runtime configurations without an actual connected session and explicit verification.
