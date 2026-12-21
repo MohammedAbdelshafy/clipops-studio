@@ -109,13 +109,13 @@ jobs:
           # the test cannot silently degrade into a very slow software VM.
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
-          emulator -accel-check
 
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" --install \
             "platforms;android-${API_LEVEL}" \
             "system-images;android-${API_LEVEL};google_apis;x86_64" \
             "emulator" "platform-tools" >/dev/null
+          emulator -accel-check
 
           EXPECTED_SHA="$(awk 'NR==1 {print $1}' dist/SHA256SUMS.txt)"
           ACTUAL_SHA="$(sha256sum dist/app-debug.apk | awk '{print $1}')"
