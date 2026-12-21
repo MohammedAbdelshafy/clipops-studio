@@ -58,3 +58,24 @@
 @media(max-width:850px){.library-hero{grid-template-columns:minmax(0,1fr) 220px;padding:28px 23px}.hero-reels{transform:scale(.85);transform-origin:center}}
 @media(max-width:640px){.library-hero{display:block;padding:27px 23px}.library-hero h2{max-width:22ch;font-size:30px}.hero-reels{display:none}.cinema-stage{padding:10px 12px}.cinema-stage>.screen{height:clamp(220px,53vh,340px);min-height:200px}.monitor-actions .ambient-switch{margin-right:0}}
 @media(prefers-reduced-motion:reduce){.library-hero:before,.cinema-stage:before,.reel-card.reel-center{animation:none!important}.cinema-stage>.ambient-preview{display:none!important}}
+
+/* Human-confirmed multi-account publishing handoff. */
+.publish-accounts{margin-bottom:14px}
+.publish-account-list{padding:0 17px}
+.publish-add-wrap{padding:15px 18px;border-top:1px solid var(--line);background:#f8faf6}
+.publish-add{display:grid;grid-template-columns:minmax(130px,.7fr) minmax(190px,1.2fr) auto;align-items:end;gap:12px}
+.publish-add .field{min-width:0}
+.publish-note{margin:8px 2px 16px;max-width:100ch}
+.publish-clips{display:grid;gap:13px}
+.publish-clip .panel-head{align-items:flex-start}
+.publish-clip-body{padding:15px;display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}
+.publish-target{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px;min-width:0;background:#fbfcfa}
+.publish-target-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.publish-target-head strong{display:block;font-size:13px}
+.publish-target-head small{display:block;color:var(--muted);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.publish-target .field textarea{min-height:76px}
+.publish-target .actions{justify-content:flex-start}
+.publish-target .actions .button{font-size:11px}
+.publish-icon{font-size:16px}
+@media(max-width:850px){.publish-add{grid-template-columns:1fr 1.4fr auto}}
+@media(max-width:640px){.publish-add{grid-template-columns:1fr}.publish-add .button{width:100%}.publish-clip .panel-head{flex-wrap:wrap}.publish-clip-body{padding:10px;grid-template-columns:minmax(0,1fr)}.publish-target .actions{justify-content:flex-start}.publish-target .actions .button{flex:1 1 auto}}
