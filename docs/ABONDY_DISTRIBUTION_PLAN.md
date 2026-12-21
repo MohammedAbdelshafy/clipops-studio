@@ -527,3 +527,21 @@ Google's Firebase Test Lab deprecation FAQ, updated December 18, 2026, says Test
 6. Audience-growth KPIs come from real distribution analytics and qualified conversions, not device activity.
 
 **Business priority:** use device testing only to remove friction in ClipOps. Put the majority of execution capacity into shipping original US/EG content, onboarding opt-in creator partners, publishing to the owner's real accounts, and improving qualified lead conversion.
+
+### 13. Current main-branch app and artifact verification — December 21, 2026
+
+**Main-branch source verified:** `android/README.md` now documents the hybrid Android app `com.mbm.clipops.studio`, which opens the same full Studio UI through Chrome Custom Tabs using owner-only Tailscale Serve or account-gated Google Cloud Shell, and retains the offline Pocket trim backup. It is not a full native port of the desktop editor. `android/app/src/main/AndroidManifest.xml` deliberately has no INTERNET permission; browser authentication is the remote access surface.
+
+**Native build contract verified:** Java 17, Gradle 8.13, AGP 8.11.1, Kotlin 2.2.10, Media3 1.11.1 and AndroidX Browser 1.10.0; min SDK 29 (Android 10); target SDK 35; application ID `com.mbm.clipops.studio`. The Android workflow runs unit tests, builds the debug APK, checks manifest privacy and archive integrity, and uploads `ClipOps-Studio-Hybrid-APK` for 14 days.
+
+**CI evidence:** GitHub Actions run #18 (`44751929699`) on main commit `461f4085a0852ae8998f9df6cef3320e70f1ea90` completed successfully on 2026-11-20. The job steps for unit tests, build, manifest/archive check, and artifact upload all completed successfully. The prior run's artifact ID `14636126551` was subsequently unavailable: the artifact listing for the run and repository now returns zero artifacts, and the download endpoint returned 404. Therefore CI build success is verified historically, but no current APK download is available from that expired run.
+
+**Current GitHub action limitation:** the connected GitHub tools can read workflow runs/artifacts but expose no `workflow_dispatch` action. No new run was started. The Android workflow remains active. Build a fresh APK from the verified main commit using the workflow's `workflow_dispatch` action in GitHub Actions (or a subsequent push/PR path change), then verify the new artifact and SHA-256 before sideloading.
+
+**Local workstation mismatch:** connected `C:\\Projects\\clipops-studio` checkout remains on old review commit `b9fcf66723d4834392e61b02293473b2214e5f60` (`review/clipops-master-recovery-20261120`) and its Android `MainActivity.kt` is Pocket-only. The GitHub main source contains the hybrid Custom Tabs UI. Do not copy main over this checkout or overwrite its parallel worktrees; create a fresh isolated checkout after storage is available.
+
+**Host constraints unchanged:** C: has 9.4 GB physically free; A: is not mounted; no Windows Android SDK or emulator is installed. WSL exposes `/dev/kvm`, but `shafy1` is not a member of group `kvm`. A proposed privileged group change has not been verified as executed; don't claim KVM access. Do not install SDK/system images until a separate data volume is attached or adequate C: space is recovered and acceleration is proven by `emulator -accel-check`.
+
+**Capacity decision:** use one local accelerated AVD at a time only if the host gate passes. The 64 GB lab PC remains offline. Firebase Test Lab Spark may provide 10 virtual test runs per project per day and 5 physical-device runs per day; Device Streaming is limited to 30 free minutes/project/month. Test Lab is deprecated and scheduled to shut down 2027-09-30; Developer Device Platform needs billing enabled and should not be activated without explicit cost approval. These are QA services, not audience distribution tools.
+
+**Next acceptance sequence:** (1) fresh CI APK from current main; (2) install on owner's Samsung and run private laptop/Cloud Shell browser handoff plus offline trim/export; (3) only then decide if cloud device matrices add coverage; (4) keep audience growth separate, based on genuine US/EG content and real analytics. No installation, billing, Tailscale configuration, app publishing, user-account login or public exposure occurred in this verification pass.
