@@ -175,3 +175,24 @@ A small number of real Android devices may be useful for QA of our own Studio co
 ## 10. Immediate next action
 
 Build M1 as a read-only local content-research report inside ClipOps, then implement a mocked Abondy read-only adapter contract. Keep all publishing disabled until the exact campaign and spend have been separately approved.
+
+
+## 11. Abondy poster-contract risks — must be resolved before any creator-network campaign
+
+The Poster Agreement was fetched from the official site on 2026-12-21 (Version P-1, updated 2026-12-20). It is a material commercial restriction, not a generic opt-in creator network. Review the complete agreement and applicable Brand Terms with qualified counsel before relying on this summary.
+
+Important clauses for MBM:
+- **Automatic publishing:** when a poster connects an account and leaves the app enabled, Abondy can automatically publish chosen videos, captions and hashtags within its displayed daily limit. The brand should not assume each poster separately approves every post.
+- **Account risk is assigned to the poster:** the agreement expressly says platforms may limit, hide, demonetize, strike, suspend or permanently remove posts/accounts; Abondy disclaims compensation for those impacts. That risk may still affect client reputation and must be explained before participation.
+- **Content rights:** supplied videos remain owned by the brand (or Abondy); the poster receives limited permission to allow posting through the service. It is not a broad buyout or a right for MBM to reuse the poster's account, raw content or profile elsewhere.
+- **No copying/reuse:** posters must not download, re-upload, remix or closely recreate campaign videos, or train AI on campaign videos/captions/data; restrictions continue for 12 months after the last post for a brand. This is a direct conflict with any plan to harvest the network's output into ClipOps training data or repackage it. Treat Abondy-supplied campaign assets and insights as restricted unless the Brand Terms grant a specific right.
+- **Client relationship restriction:** for 12 months after the last post, posters may not offer or accept certain direct paid posting/clipping/distribution work for a brand where the relationship originated through Abondy. This can constrain later direct creator partnerships and MBM margin/contracting.
+- **Paid-content disclosure:** the agreement says paid posts are advertisements and refers to applicable law and platform policies. It gives Abondy discretion to select captions and whether to switch on a platform's branded-content label. MBM needs pre-approved, visible disclosure rules, not a vague assumption that a label will always appear.
+- **One-account/one-poster:** poster accounts must be personally owned and controlled, not bought, rented, borrowed or shared; no fake accounts; automation, bots, bought engagement, VPN/falsified country and multiple Abondy accounts are listed as fraud or prohibited conduct.
+- **No engagement actions:** Abondy says it does not like, comment, follow, or message as a poster. This reinforces that the model is paid posting by real people, not an engagement bot farm.
+- **Exit and recourse:** posters can switch off apps or disconnect accounts. Existing posts may remain; recent pay can be reversed when disconnecting in certain circumstances. There is an appeal process with a short 14-day window.
+- **Forum and responsibility:** Wyoming law/courts are stated (subject to any mandatory local rights); poster is an independent contractor and responsible for applicable taxes. The agreement includes indemnity exposure for certain breaches.
+
+**Pilot gate:** Before any brand campaign, get written answers from Abondy on poster-country mix, Egyptian poster availability, exact content/music license responsibility, disclosure behavior, poster consent and revocation, takedown speed, post/account restrictions, Brand Terms and creator non-circumvention. Obtain the exact brand-side Terms and privacy/data-processing terms; the poster agreement alone is insufficient.
+
+Source: https://abondy.app/poster-agreement (official Abondy Poster Agreement; full text last updated 2026-12-20).
