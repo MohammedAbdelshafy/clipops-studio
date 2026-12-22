@@ -81,3 +81,24 @@ original. Measured on the build VM: hooks ~4.7ms, ASS build (200 cues)
 estimator benchmark ~1.2x realtime (1080x1920 veryfast). Heuristics
 (hooks, moments, B-roll) and macOS/VideoToolbox remain unvalidated on
 real client footage / a real Mac.
+
+## Round 3 — UI wiring first (2026-12-22)
+
+| # | Item | Where |
+|---|---|---|
+| 1 | Tools tab wiring 16 modules end-to-end (health, presets, caption QC, hooks, tighten, audio QC, thumbnails, posting, moments, B-roll, bilingual, accessibility, estimator, templates, queue, delivery-pack verify) with preset/profile pickers, progress state, plain-language results | `clipops_studio_tools.py`, `studio.py` `/api/tools/*` + `/api/projects/{id}/tools/*`, `studio/app.js` Tools tab |
+| 2 | End-to-end demo: synthetic long video -> 3 proposals -> real 1080x1920 captioned render -> posting + delivery pack | `clipops_demo.py` (`python3 clipops_demo.py demo-out`) |
+| 3 | Before/after proof page (synthetic-labelled, no client claims) | generated `proof.html` in demo output |
+| 4 | Moe's Mac test kit: health + encoder probes (VideoToolbox on macOS) + test render -> report files to send back | `clipops_test_kit.py` |
+| 5 | Client-understandable errors: what happened / what to do / what was saved; stack traces logged server-side only | `clipops_studio_tools.friendly_error`, `studio.py` |
+| 6 | Keyboard shortcuts (Space, J/K, 1-6 tabs, Ctrl+Z caption undo, ? help) + caption undo stack | `studio/app.js` |
+| 7 | Recent projects home: duplicate (approvals reset), archive/restore, updated times | library UI + `/duplicate`, `/archive` |
+| 8 | Render progress + ETA range (measured progress x estimator, wide honest range) | `eta_for_project`, progress bar |
+| 9 | Inline caption editor: style preview (bold/karaoke/minimal/Arabic RTL), caption QC gate before save | cue dialog |
+| 10 | Export history recorded on delivery ZIP + one-click re-export with stored preset/clips | Export center, `/re-export`, `/api/export-history` |
+
+Not UI-wired yet (still tested modules): transcript-edit, reframe,
+caption-styles ASS generation, brand enforcement, proxy generation,
+approval pack, watermark, archive/restore zip, autosave, render cache,
+update checker, config/logging. macOS/Apple Silicon/VideoToolbox remain
+unvalidated until Moe runs `python3 clipops_test_kit.py` on his Mac.
