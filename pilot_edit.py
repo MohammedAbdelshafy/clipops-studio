@@ -120,11 +120,13 @@ def _loudnorm_json(stderr):
 # Encoder selection defaults to CPU. A successful one-frame probe establishes
 # availability, not better performance or quality, so hardware requires an
 # explicit choice after benchmarking on the intended workload.
-ENCODERS = ("auto", "cpu", "qsv", "nvenc")
-HARDWARE_ENCODERS = ("nvenc", "qsv")
+ENCODERS = ("auto", "cpu", "qsv", "nvenc", "videotoolbox")
+HARDWARE_ENCODERS = ("nvenc", "qsv", "videotoolbox")
 _ENCODER_PROBES = {
     "nvenc": ("h264_nvenc", ["-preset", "p5"]),
     "qsv": ("h264_qsv", ["-global_quality", os.environ.get("CLIPOPS_QSV_QUALITY", "20")]),
+    # macOS VideoToolbox (unvalidated on a real Mac): quality scale, no CRF.
+    "videotoolbox": ("h264_videotoolbox", ["-q:v", os.environ.get("CLIPOPS_VT_QUALITY", "65")]),
 }
 # Quality settings: NVENC keeps its original CQ=20 VBR behaviour; QSV uses CQP 20
 # to match libx264 CRF 20. QSV quality is tunable via CLIPOPS_QSV_QUALITY.
@@ -132,6 +134,8 @@ _ENCODER_ARGS = {
     "nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "20", "-b:v", "0"],
     "qsv": ["-c:v", "h264_qsv", "-global_quality", os.environ.get("CLIPOPS_QSV_QUALITY", "20")],
     "cpu": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
+    "videotoolbox": ["-c:v", "h264_videotoolbox", "-q:v",
+                     os.environ.get("CLIPOPS_VT_QUALITY", "65")],
 }
 _ENCODER_LOG = logging.getLogger("clipops.encoder")
 
@@ -190,7 +194,7 @@ def _select_encoder(requested):
     so the desktop app can show why an encoder was chosen or skipped.
     """
     if requested not in ENCODERS:
-        raise ValueError("Choose auto, cpu, qsv or nvenc encoder")
+        raise ValueError("Choose auto, cpu, qsv, nvenc or videotoolbox encoder")
     cpu = _ENCODER_ARGS["cpu"]
     if requested == "cpu":
         return list(cpu), "libx264", [{"mode": "cpu", "status": "requested"}]
@@ -304,10 +308,10 @@ def _font_path(family):
         if path and Path(path).is_file():
             return path
         raise RuntimeError("A local caption font is required")
-    path = _local_run(["fc-match", "--format=%{file}", family + ":style=Bold"]).strip()
-    if not path or not Path(path).is_file():
-        raise RuntimeError("A local caption font and Fontconfig are required")
-    return path
+    # Explicit logged fallback (e.g. Helvetica/Arial on macOS when DejaVu
+    # is absent) instead of silent substitution or a hard failure.
+    from clipops_fonts import resolve_font
+    return resolve_font(family)["path"]
 
 
 @lru_cache(maxsize=128)
@@ -818,7 +822,7 @@ def render(source: Path, output: Path, start: float, end: float, segments: list,
     if style not in STYLES or platform not in PLATFORMS or resolution not in (720, 1080, 2160):
         raise ValueError("Unsupported style, platform or resolution")
     if encoder not in ENCODERS:
-        raise ValueError("Choose auto, cpu, qsv or nvenc encoder")
+        raise ValueError("Choose auto, cpu, qsv, nvenc or videotoolbox encoder")
     if type(push_in) is not bool or type(cleanup) is not bool:
         raise ValueError("push_in and cleanup must be booleans")
     profile = STYLES[style]
