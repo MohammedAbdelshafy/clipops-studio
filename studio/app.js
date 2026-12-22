@@ -7,12 +7,12 @@ const platforms = {shorts:'YouTube Shorts · 9:16', reels:'Instagram Reels · 9:
 const reviews = {pending:'Pending review', approved:'Approved', rejected:'Rejected'};
 const statuses = {queued:'Queued', processing:'Processing', review:'In review', failed:'Needs attention'};
 const names = {projects:'Project library', desk:'Review desk', exports:'Export center'};
-const tabNames = {details:'Clip details', captions:'Transcript & captions', creative:'Creative review', settings:'Render settings', review:'Review & delivery'};
+const tabNames = {details:'Clip details', captions:'Transcript & captions', creative:'Creative review', tools:'Tools', settings:'Render settings', review:'Review & delivery'};
 const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], captionStyle:'bold', showArchived:false};
 let noticeTimer;
 
 function clock(seconds) {
@@ -35,7 +35,12 @@ function notice(message, error=false) {
 async function api(url, body) {
   const response = await fetch(url, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json', 'X-ClipOps-CSRF':state.csrf}, body:JSON.stringify(body)});
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const parts = [data.what_happened || data.error || `Request failed (${response.status})`];
+    if (data.what_to_do) parts.push('What to do: ' + data.what_to_do);
+    if (data.what_was_saved) parts.push(data.what_was_saved);
+    throw new Error(parts.join(' '));
+  }
   return data;
 }
 function current() { return (state.project?.candidates || []).find(c => c.id === state.clipId); }
@@ -137,7 +142,9 @@ function library() {
   </section>`;
   const heading = titleBar('Project library', meta([projects.length ? `${projects.length} local project${projects.length === 1 ? '' : 's'}` : 'Your local production workspace']));
   if (!projects.length) return heading + hero + `<section class="panel empty-studio">${empty('Start a project', 'Import authorized footage and a timestamped transcript, or use a local speech model.', button('import','Import project','primary'))}</section>`;
-  return heading + hero + `<section class="panel"><div class="panel-head"><h2>All projects</h2></div><div class="library-table">${projects.map(p => `<div class="list-row"><div><a class="project-link" href="#desk/${p.id}">${escapeText(p.name)}</a><small>${escapeText([p.source.name, platforms[p.platform]].filter(Boolean).join(' · '))}</small></div>${badge(statuses[p.status] || p.status, p.status === 'failed' ? 'bad' : '')}</div>`).join('')}</div></section>`;
+  const visible = projects.filter(p => state.showArchived || !p.archived);
+  const archivedCount = projects.filter(p => p.archived).length;
+  return heading + hero + `<section class="panel"><div class="panel-head"><h2>Recent projects</h2><div class="actions">${archivedCount ? button('toggle-archived', state.showArchived ? 'Hide archived' : `Show archived (${archivedCount})`) : ''}${button('health','Health check')}${button('shortcuts','Keyboard shortcuts')}</div></div><div class="library-table">${visible.map(p => `<div class="list-row"><div><a class="project-link" href="#desk/${p.id}">${escapeText(p.name)}</a><small>${escapeText([p.source.name, platforms[p.platform], p.updated_at ? new Date(p.updated_at).toLocaleString() : ''].filter(Boolean).join(' · '))}</small></div><div class="actions">${badge(p.archived ? 'Archived' : (statuses[p.status] || p.status), p.status === 'failed' ? 'bad' : '')}<button type="button" class="button" data-project-action="duplicate" data-project="${p.id}">Duplicate</button><button type="button" class="button" data-project-action="archive" data-project="${p.id}">${p.archived ? 'Restore' : 'Archive'}</button></div></div>`).join('') || empty('No active projects','Archived projects are hidden.')}</div></section>`;
 }
 function downloads(clip) {
   return ['export','srt','vtt'].map(type => `<a class="download" href="${mediaUrl(type, clip)}" download>${type === 'export' ? '↓ MP4' : type.toUpperCase()}</a>`).join('');
@@ -163,7 +170,8 @@ function exportsPage() {
   const approved = p.candidates.filter(c => c.rendered && c.qc?.passed && c.review === 'approved');
   const deliverable = approved.filter(c => pendingForClip(c)?.length === 0);
   const awaiting = approved.length - deliverable.length;
-  return titleBar('Export center', meta([p.name, `${deliverable.length} approved for delivery`])) + `<section class="panel"><div class="panel-head"><h2>Approved clips</h2>${deliverable.length && !awaiting ? `<a class="button dark" href="/api/projects/${p.id}/approved-delivery.zip" download="approved-clips.zip">↓ Download approved batch ZIP</a>` : ''}</div>${awaiting ? `<p class="caption-notice">${awaiting} previously approved clip${awaiting === 1 ? '' : 's'} ${awaiting === 1 ? 'needs' : 'need'} caption review before delivery. <a href="#desk/${p.id}">Open review desk</a></p>` : ''}${deliverable.length ? `<div class="export-list">${deliverable.map(c => `<div class="list-row"><div><strong dir="auto">${escapeText(c.title)}</strong><small>${clock(c.start)}–${clock(c.end)} · ${escapeText(c.editor || '')}</small></div><div class="actions">${downloads(c)}</div></div>`).join('')}</div>` : empty('No approved exports', 'Review a rendered clip and confirm its rights to unlock delivery.', `<a class="button" href="#desk/${p.id}">Open review desk</a>`)}</section>`;
+  const history = (p.export_history || []).map(h => `<div class="list-row"><div><strong>${escapeText(h.preset)} · ${escapeText(h.profile)}</strong><small>${escapeText(new Date(h.at).toLocaleString())} · ${(h.clip_ids || []).length} clip(s) · ${escapeText((h.files || []).join(', '))}</small></div><button type="button" class="button" data-reexport="${escapeText(h.id)}" ${p.busy ? 'disabled' : ''}>Re-export</button></div>`).join('');
+  return titleBar('Export center', meta([p.name, `${deliverable.length} approved for delivery`])) + `<section class="panel"><div class="panel-head"><h2>Export history</h2></div>${history || empty('No exports yet','Approved delivery downloads and re-exports are recorded here.')}</section><section class="panel"><div class="panel-head"><h2>Approved clips</h2>${deliverable.length && !awaiting ? `<a class="button dark" href="/api/projects/${p.id}/approved-delivery.zip" download="approved-clips.zip">↓ Download approved batch ZIP</a>` : ''}</div>${awaiting ? `<p class="caption-notice">${awaiting} previously approved clip${awaiting === 1 ? '' : 's'} ${awaiting === 1 ? 'needs' : 'need'} caption review before delivery. <a href="#desk/${p.id}">Open review desk</a></p>` : ''}${deliverable.length ? `<div class="export-list">${deliverable.map(c => `<div class="list-row"><div><strong dir="auto">${escapeText(c.title)}</strong><small>${clock(c.start)}–${clock(c.end)} · ${escapeText(c.editor || '')}</small></div><div class="actions">${downloads(c)}</div></div>`).join('')}</div>` : empty('No approved exports', 'Review a rendered clip and confirm its rights to unlock delivery.', `<a class="button" href="#desk/${p.id}">Open review desk</a>`)}</section>`;
 }
 function projectMeta(p) {
   const src = p.source;
@@ -175,7 +183,8 @@ function progress(p) {
   let value = p.progress;
   if (value && typeof value === 'object') value = Number(value.completed ?? value.done) / Number(value.total);
   const measured = typeof value === 'number' && Number.isFinite(value);
-  return `<div class="progress" role="status"><progress ${measured ? `value="${Math.min(100, value)}" max="100"` : ''}></progress>${escapeText(stage)}</div>`;
+  const eta = p.eta?.eta_seconds_range ? ` · ETA ~${clock(p.eta.eta_seconds_range[0])}–${clock(p.eta.eta_seconds_range[1])} (estimate)` : '';
+  return `<div class="progress" role="status"><progress ${measured ? `value="${Math.min(100, value)}" max="100"` : ''}></progress>${escapeText(stage + eta)}</div>`;
 }
 function candidateRows() {
   const rows = state.project.candidates.map((c,i) => ({c, rank:i + 1})).filter(({c}) => state.filter === 'all' || c.review === state.filter);
@@ -351,7 +360,7 @@ function drawTab() {
   const area = $('#tab-body');
   if (!area) return;
   for (const tab of document.querySelectorAll('[data-tab]')) tab.setAttribute('aria-pressed', String(tab.dataset.tab === state.tab));
-  area.innerHTML = ({details,captions,creative:creativeReview,settings,review})[state.tab]();
+  area.innerHTML = ({details,captions,creative:creativeReview,tools:toolsPanel,settings,review})[state.tab]();
 }
 /* ClipOps 3D depth: UI-only, no media manipulation and no network. */
 const DEPTH_QUERY = '(min-width: 901px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)';
@@ -707,7 +716,7 @@ function batchDialog() {
 }
 function cueDialog(index) {
   const s = state.project.segments[index];
-  openDialog('Edit caption',`<form id="cue-form" data-index="${index}"><div class="form-grid">${formField('Start (source seconds)',`<input type="number" step="0.001" name="start" required min="0" value="${Number(s.start)}">`)}${formField('End (source seconds)',`<input type="number" step="0.001" name="end" required min="0.001" value="${Number(s.end)}">`)}${formField('Speaker',`<input name="speaker" maxlength="80" dir="auto" value="${escapeText(s.speaker)}">`,true)}${formField('Caption text',`<textarea rows="3" name="text" dir="auto" required>${escapeText(s.text)}</textarea>`,true)}</div><div class="form-footer"><button class="button primary">Save caption</button></div></form>`);
+  openDialog('Edit caption',`<form id="cue-form" data-index="${index}"><div class="caption-preview caption-style-${escapeText(state.captionStyle)}" dir="auto">${escapeText(s.text)}</div><div class="form-grid">${formField('Caption style preview',`<select name="caption_style" id="caption-style">${options({bold:'Bold punch',karaoke:'Karaoke highlight',minimal:'Minimal',arabic:'Arabic RTL'},state.captionStyle)}</select><small class="hint">Preview only here; saved style applies on rerender. Caption QC runs before save.</small>`)}${formField('Start (source seconds)',`<input type="number" step="0.001" name="start" required min="0" value="${Number(s.start)}">`)}${formField('End (source seconds)',`<input type="number" step="0.001" name="end" required min="0.001" value="${Number(s.end)}">`)}${formField('Speaker',`<input name="speaker" maxlength="80" dir="auto" value="${escapeText(s.speaker)}">`,true)}${formField('Caption text',`<textarea rows="3" name="text" dir="auto" required>${escapeText(s.text)}</textarea>`,true)}</div><div class="form-footer"><button class="button primary">Save caption</button></div></form>`);
 }
 function captionReviewDialog(index) {
   const cue = state.project.segments[index];
@@ -859,7 +868,12 @@ async function onSubmit(form, submitter) {
         const {speaker,...cue} = segments[index];
         segments[index] = data.speaker.trim() ? {...cue,speaker:data.speaker.trim()} : cue;
       }
-      return editRequest({segments},'Caption saved.');
+      state.captionStyle = data.caption_style || state.captionStyle;
+      const qc = await api(projectUrl('tools/caption-qc'), {clip_id:current()?.id, cues:[segments[index]]});
+      if (!qc.result.ok) throw new Error('Caption QC: ' + qc.result.issues.map(i => i.detail).join('; ') + ' — shorten or retime, then save.');
+      state.captionUndo.push(JSON.stringify(state.project.segments));
+      if (state.captionUndo.length > 30) state.captionUndo.shift();
+      return editRequest({segments},'Caption saved. Ctrl+Z undoes caption edits.');
     }
     case 'caption-review-form': {
       if (!form.elements.namedItem('heard').checked) throw new Error('Listen to and check this caption first.');
@@ -896,6 +910,23 @@ document.addEventListener('click', async event => {
   try {
     if (node.dataset.clip) { if (state.clipId !== node.dataset.clip) state.cutDraft = null; state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
     if (node.dataset.tab) { state.tab = node.dataset.tab; drawTab(); return; }
+    if (node.dataset.tool) { await runTool(node.dataset.tool); return; }
+    if (node.dataset.projectAction) {
+      const id = node.dataset.project;
+      if (node.dataset.projectAction === 'duplicate') {
+        const copy = await api(`/api/projects/${id}/duplicate`, {});
+        notice(`Duplicated as ${copy.name}. ${copy.note}`);
+      } else {
+        const project = state.projects.find(p => p.id === id);
+        await api(`/api/projects/${id}/archive`, {archived:!project?.archived});
+        notice(project?.archived ? 'Project restored.' : 'Project archived (files kept).');
+      }
+      state.projects = await api('/api/projects'); draw(); return;
+    }
+    if (node.dataset.reexport) {
+      const queued = await api(projectUrl('re-export'), {history_id:node.dataset.reexport});
+      notice(queued.note); await refresh(); return;
+    }
     if (node.dataset.cutAppend !== undefined) {
       const field = $('#cuts-form textarea'), range = node.dataset.start + ', ' + node.dataset.end;
       if (!field.value.split('\n').includes(range)) field.value = [field.value.trim(), range].filter(Boolean).join('\n');
@@ -926,6 +957,21 @@ document.addEventListener('click', async event => {
         syncDepth();
         break;
       case 'fallbacks': await showFreeFallbacks(); break;
+      case 'health': {
+        const report = await api('/api/tools/health', {});
+        openDialog('Health check', `<p>${escapeText(report.summary)}</p><ul class="rationale">${report.result.checks.map(c => `<li>${c.ok ? 'PASS' : 'FAIL'} · <strong>${escapeText(c.name)}</strong> — ${escapeText(c.detail)}${!c.ok && c.fix ? `<br><small>Fix: ${escapeText(c.fix)}</small>` : ''}</li>`).join('')}</ul>`);
+        break;
+      }
+      case 'shortcuts': shortcutsDialog(); break;
+      case 'toggle-archived': state.showArchived = !state.showArchived; draw(); break;
+      case 'template-save': {
+        const p = state.project;
+        const saved = await api(projectUrl('tools/templates'), {save:{name:p.name.slice(0,60) || 'Client template',
+          preset:$('#tool-preset')?.value || p.platform || 'reels', profile:'final',
+          caption_style:state.captionStyle, font:p.brand?.font || undefined,
+          accent:p.brand?.accent || undefined}});
+        state.toolResult = saved; drawTab(); notice(saved.summary); break;
+      }
       case 'ambient':
         state.ambient = !state.ambient;
         try { localStorage.setItem('clipops-ambient-video',state.ambient ? 'on' : 'off'); }
@@ -1016,6 +1062,11 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   if (event.target.id === 'filter') { state.filter = event.target.value; $('#candidates').innerHTML = candidateRows(); }
+  if (event.target.id === 'caption-style') {
+    state.captionStyle = event.target.value;
+    const preview = document.querySelector('.caption-preview');
+    if (preview) preview.className = 'caption-preview caption-style-' + state.captionStyle;
+  }
 });
 window.addEventListener('hashchange',() => route().catch(notifyError));
 window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',syncAmbient);
@@ -1029,6 +1080,147 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) background.pause();
   else if (motionAllowed()) background.play().catch(() => {});
 });
+
+/* Round 4: the remaining tested local modules, exposed without fake actions. */
+const TOOL_BUTTONS = [
+  ['health','Health check','Python, ffmpeg, fonts, port, disk'],
+  ['presets','Export presets','Reels/TikTok/Shorts/square/landscape'],
+  ['caption-qc','Caption QC','Length, reading speed, safe areas'],
+  ['hooks','Hook variants','5 ranked opening hooks'],
+  ['tighten','Tighten proposals','Pauses + fillers, proposal only'],
+  ['audio-qc','Audio QC','Loudness / true-peak pass-fail'],
+  ['thumbnails','Thumbnail candidates','3 frames + headline sizes'],
+  ['posting','Posting pack','Title, tags, comments (nothing posted)'],
+  ['moments','Find 3 clips','Best-moment proposals'],
+  ['broll','B-roll suggestions','Dead air + talking-head flags'],
+  ['bilingual','Bilingual / RTL check','Arabic cues + shaping checks'],
+  ['accessibility','Accessibility pack','SRT, VTT, transcript'],
+  ['estimator','Render estimate','Time + size, labelled estimate'],
+  ['templates','Client templates','Saved per-client styles'],
+  ['queue','Batch queue','Queued jobs + counts'],
+  ['delivery-pack','Verify delivery pack','Approved clips pack check'],
+  ['transcript-edit','Transcript edit proposal','Keep ranges from selected word cuts'],
+  ['reframe','Smart reframe','9:16 crop + scene-change evidence'],
+  ['caption-ass','Generate ASS captions','Karaoke, bold, minimal, Arabic RTL'],
+  ['brand-check','Brand kit check','Safe areas, contrast and font'],
+  ['proxy-generate','Generate edit proxy','540p speed-first; finals use original'],
+  ['approval-pack','Approval pack','Local HTML preview and review notes'],
+  ['watermark-plan','Watermark plan','Preview stamped; final clean by default'],
+  ['archive-restore','Backup + verify restore','Metadata and captions; no video duplication'],
+  ['autosave','Save recovery snapshot','Local recovery copy; never auto-applied'],
+  ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
+  ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
+  ['config-logging','Config + logging','Local config and structured log'],
+];
+function toolArtifacts(result) {
+  const data = result?.result || {};
+  return [data.artifact, data.proxy_artifact, data.archive,
+    ...(Array.isArray(data.artifacts) ? data.artifacts : [])].filter(item => item && item.url);
+}
+function toolsPanel() {
+  const p = state.project, c = current();
+  const result = state.toolResult;
+  const grid = TOOL_BUTTONS.map(([tool,label,hint]) =>
+    `<button type="button" class="button tool-button" data-tool="${tool}" ${state.toolBusy ? 'disabled' : ''}><strong>${label}</strong><small>${hint}</small>${state.toolBusy === tool ? '<small>Running…</small>' : ''}</button>`).join('');
+  const artifacts = result && p ? toolArtifacts(result).map(item => {
+    const path = String(item.url).split('/').map(encodeURIComponent).join('/');
+    const href = `/api/projects/${p.id}/tool-files/${path}`;
+    const isPage = String(item.name).toLowerCase().endsWith('.html');
+    return `<a class="download" href="${href}" ${isPage ? 'target="_blank" rel="noopener noreferrer"' : 'download'}>${escapeText(item.label || item.name)}</a>`;
+  }).join('') : '';
+  const resultData = result?.result || {};
+  const resultSummary = result ? `<section class="panel tool-result" aria-live="polite"><h3>${escapeText(result.tool)}</h3><p>${escapeText(result.summary)} <small class="hint">(${escapeText(result.seconds)}s measured)</small></p>${artifacts ? `<div class="actions tool-artifacts">${artifacts}</div>` : ''}<pre class="hint tool-json">${escapeText(JSON.stringify(resultData,null,2).slice(0,12000))}</pre></section>` : '<p class="hint">Pick a tool to run its local module and see the result here.</p>';
+  const progress = state.toolBusy ? `<div class="tool-progress" role="status" aria-live="polite" aria-busy="true"><progress></progress><span id="tool-progress-label">Starting ${escapeText(state.toolBusy)}…</span></div>` : '';
+  return `<div class="review-block"><h3>Tools ${c ? '· ' + escapeText(c.title || c.id) : ''}</h3>
+    <p class="hint">Each action runs its real local module against this project${c ? ' and selected clip' : ''}. Proposals do not change edits or publish content. Preview exports are speed-first; final exports remain quality-first.</p>
+    <div class="form-grid">${formField('Preset',`<select id="tool-preset">${options(platforms,p.platform || 'reels')}</select>`)}
+    ${formField('Profile',`<select id="tool-profile">${options({final:'Final · quality-first',preview:'Preview · speed-first, do not deliver'},'final')}</select>`)}
+    ${formField('ASS caption style',`<select id="tool-caption-style">${options({bold_punch:'Bold punch',karaoke:'Karaoke',minimal:'Minimal',arabic_rtl:'Arabic RTL'},'bold_punch')}</select>`)}
+    ${formField('Logo corner',`<select id="tool-logo-corner">${options({'top-left':'Top left','top-right':'Top right','bottom-left':'Bottom left','bottom-right':'Bottom right'},'top-right')}</select>`)}</div>
+    <div class="form-grid">${formField('Transcript words to delete (zero-based indexes)',`<input id="tool-delete-indexes" placeholder="e.g. 4, 5, 6">`)}
+    ${formField('Transcript time ranges to delete (start,end seconds)',`<textarea id="tool-delete-ranges" rows="2" placeholder="e.g. 12.4, 13.2"></textarea>`)}
+    ${formField('Focal X (0–1)',`<input id="tool-focal-x" type="number" min="0" max="1" step="0.01" value="0.5">`)}
+    ${formField('Focal Y (0–1)',`<input id="tool-focal-y" type="number" min="0" max="1" step="0.01" value="0.5">`)}
+    ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}</div>
+    ${progress}
+    <div class="tool-grid">${grid}</div>
+    <div class="actions">${button('template-save','Save current style as template','',state.toolBusy)}${button('shortcuts','Keyboard shortcuts')}</div>
+    ${resultSummary}
+  </div>`;
+}
+function updateToolProgress(tool) {
+  const label = $('#tool-progress-label');
+  if (!label || !state.toolBusy) return;
+  const elapsed = Math.max(0, (performance.now() - state.toolStartedAt) / 1000);
+  const last = state.toolTimings[tool];
+  const estimate = Number.isFinite(last)
+    ? `last run ~${last.toFixed(1)}s; rough ETA ~${Math.max(0,last-elapsed).toFixed(1)}s`
+    : 'ETA calibrating · first run on this machine';
+  label.textContent = `Running ${tool} · elapsed ${clock(elapsed)} · ${estimate}`;
+}
+async function runTool(tool) {
+  const preset = $('#tool-preset')?.value || state.project?.platform || 'reels';
+  const profile = $('#tool-profile')?.value || 'final';
+  const parseList = value => String(value || '').split(/[,\s]+/).filter(Boolean).map(Number);
+  const rangeLines = String($('#tool-delete-ranges')?.value || '').split(/\r?\n/).filter(line => line.trim());
+  const deleteRanges = rangeLines.map(line => line.split(/[,\s]+/).filter(Boolean).map(Number));
+  const payload = {preset, profile, clip_id:current()?.id,
+    delete_indexes:parseList($('#tool-delete-indexes')?.value),
+    delete_ranges:deleteRanges,
+    caption_style:$('#tool-caption-style')?.value || 'bold_punch',
+    logo_corner:$('#tool-logo-corner')?.value || 'top-right',
+    focal_x:Number($('#tool-focal-x')?.value ?? 0.5),
+    focal_y:Number($('#tool-focal-y')?.value ?? 0.5),
+    watermark_text:$('#tool-watermark-text')?.value || 'PREVIEW',
+    fetch:true};
+  state.toolBusy = tool; state.toolStartedAt = performance.now(); drawTab();
+  updateToolProgress(tool);
+  state.toolTimer = setInterval(() => updateToolProgress(tool), 500);
+  try {
+    const url = state.project ? projectUrl('tools/' + tool) : '/api/tools/' + tool;
+    state.toolResult = await api(url, payload);
+    const seconds = Number(state.toolResult.seconds);
+    if (Number.isFinite(seconds) && seconds > 0) state.toolTimings[tool] = seconds;
+    notice(state.toolResult.summary);
+  } finally {
+    clearInterval(state.toolTimer); state.toolTimer = null; state.toolBusy = '';
+    if (state.tab === 'tools') drawTab();
+  }
+}
+function shortcutsDialog() {
+  openDialog('Keyboard shortcuts', `<ul class="rationale">
+    <li><strong>Space</strong> — play / pause preview</li>
+    <li><strong>J / K</strong> — previous / next candidate</li>
+    <li><strong>1–6</strong> — switch inspector tabs (Details, Captions, Creative, Tools, Settings, Review)</li>
+    <li><strong>Ctrl+Z</strong> — undo last caption edit (then rerender)</li>
+    <li><strong>?</strong> — this help</li></ul>
+    <p class="hint">Shortcuts pause while you type in a field.</p>`);
+}
+async function undoCaption() {
+  const previous = state.captionUndo.pop();
+  if (!previous) { notice('No caption edit to undo.'); return; }
+  await editRequest({segments:JSON.parse(previous)},'Caption edit undone. Rerender before approval.');
+}
+document.addEventListener('keydown', async event => {
+  const typing = event.target.matches?.('input, textarea, select, [contenteditable]');
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !typing) {
+    event.preventDefault(); try { await undoCaption(); } catch(error) { notifyError(error); } return;
+  }
+  if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  try {
+    if (event.key === '?') shortcutsDialog();
+    else if (event.key === ' ' && $('#video')) { event.preventDefault(); const v = $('#video'); v.paused ? v.play() : v.pause(); }
+    else if ((event.key === 'j' || event.key === 'k') && state.project?.candidates?.length) {
+      const ids = state.project.candidates.map(c => c.id);
+      const i = Math.max(0, ids.indexOf(state.clipId));
+      state.clipId = ids[Math.min(ids.length - 1, Math.max(0, i + (event.key === 'k' ? 1 : -1)))];
+      state.creative = null; state.proposal = null; state.visual = null; draw();
+    } else if (/^[1-6]$/.test(event.key) && state.view === 'desk') {
+      state.tab = Object.keys(tabNames)[Number(event.key) - 1]; drawTab();
+    }
+  } catch(error) { notifyError(error); }
+});
+
 async function boot() {
   const session = await api('/api/session'); state.csrf = session.csrf; state.model = session.local_model; state.session = session;
   state.projects = await api('/api/projects'); await route();
