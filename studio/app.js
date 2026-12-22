@@ -12,7 +12,7 @@ const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null, toolResult:null, toolBusy:'', captionUndo:[], captionStyle:'bold', showArchived:false};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], captionStyle:'bold', showArchived:false};
 let noticeTimer;
 
 function clock(seconds) {
@@ -1081,7 +1081,7 @@ document.addEventListener('visibilitychange', () => {
   else if (motionAllowed()) background.play().catch(() => {});
 });
 
-/* Round 3: tools panel wiring round-1/2 modules end-to-end. */
+/* Round 4: the remaining tested local modules, exposed without fake actions. */
 const TOOL_BUTTONS = [
   ['health','Health check','Python, ffmpeg, fonts, port, disk'],
   ['presets','Export presets','Reels/TikTok/Shorts/square/landscape'],
@@ -1099,30 +1099,93 @@ const TOOL_BUTTONS = [
   ['templates','Client templates','Saved per-client styles'],
   ['queue','Batch queue','Queued jobs + counts'],
   ['delivery-pack','Verify delivery pack','Approved clips pack check'],
+  ['transcript-edit','Transcript edit proposal','Keep ranges from selected word cuts'],
+  ['reframe','Smart reframe','9:16 crop + scene-change evidence'],
+  ['caption-ass','Generate ASS captions','Karaoke, bold, minimal, Arabic RTL'],
+  ['brand-check','Brand kit check','Safe areas, contrast and font'],
+  ['proxy-generate','Generate edit proxy','540p speed-first; finals use original'],
+  ['approval-pack','Approval pack','Local HTML preview and review notes'],
+  ['watermark-plan','Watermark plan','Preview stamped; final clean by default'],
+  ['archive-restore','Backup + verify restore','Metadata and captions; no video duplication'],
+  ['autosave','Save recovery snapshot','Local recovery copy; never auto-applied'],
+  ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
+  ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
+  ['config-logging','Config + logging','Local config and structured log'],
 ];
+function toolArtifacts(result) {
+  const data = result?.result || {};
+  return [data.artifact, data.proxy_artifact, data.archive,
+    ...(Array.isArray(data.artifacts) ? data.artifacts : [])].filter(item => item && item.url);
+}
 function toolsPanel() {
   const p = state.project, c = current();
   const result = state.toolResult;
   const grid = TOOL_BUTTONS.map(([tool,label,hint]) =>
     `<button type="button" class="button tool-button" data-tool="${tool}" ${state.toolBusy ? 'disabled' : ''}><strong>${label}</strong><small>${hint}</small>${state.toolBusy === tool ? '<small>Running…</small>' : ''}</button>`).join('');
+  const artifacts = result && p ? toolArtifacts(result).map(item => {
+    const path = String(item.url).split('/').map(encodeURIComponent).join('/');
+    const href = `/api/projects/${p.id}/tool-files/${path}`;
+    const isPage = String(item.name).toLowerCase().endsWith('.html');
+    return `<a class="download" href="${href}" ${isPage ? 'target="_blank" rel="noopener noreferrer"' : 'download'}>${escapeText(item.label || item.name)}</a>`;
+  }).join('') : '';
+  const resultData = result?.result || {};
+  const resultSummary = result ? `<section class="panel tool-result" aria-live="polite"><h3>${escapeText(result.tool)}</h3><p>${escapeText(result.summary)} <small class="hint">(${escapeText(result.seconds)}s measured)</small></p>${artifacts ? `<div class="actions tool-artifacts">${artifacts}</div>` : ''}<pre class="hint tool-json">${escapeText(JSON.stringify(resultData,null,2).slice(0,12000))}</pre></section>` : '<p class="hint">Pick a tool to run its local module and see the result here.</p>';
+  const progress = state.toolBusy ? `<div class="tool-progress" role="status" aria-live="polite" aria-busy="true"><progress></progress><span id="tool-progress-label">Starting ${escapeText(state.toolBusy)}…</span></div>` : '';
   return `<div class="review-block"><h3>Tools ${c ? '· ' + escapeText(c.title || c.id) : ''}</h3>
-    <p class="hint">Every button runs the real local module on this project${c ? ' and selected clip' : ''}. Proposals never edit or post anything by themselves. Quality-first final profile; previews are labelled speed-first.</p>
+    <p class="hint">Each action runs its real local module against this project${c ? ' and selected clip' : ''}. Proposals do not change edits or publish content. Preview exports are speed-first; final exports remain quality-first.</p>
     <div class="form-grid">${formField('Preset',`<select id="tool-preset">${options(platforms,p.platform || 'reels')}</select>`)}
-    ${formField('Profile',`<select id="tool-profile">${options({final:'Final · quality-first',preview:'Preview · speed-first, do not deliver'},'final')}</select>`)}</div>
+    ${formField('Profile',`<select id="tool-profile">${options({final:'Final · quality-first',preview:'Preview · speed-first, do not deliver'},'final')}</select>`)}
+    ${formField('ASS caption style',`<select id="tool-caption-style">${options({bold_punch:'Bold punch',karaoke:'Karaoke',minimal:'Minimal',arabic_rtl:'Arabic RTL'},'bold_punch')}</select>`)}
+    ${formField('Logo corner',`<select id="tool-logo-corner">${options({'top-left':'Top left','top-right':'Top right','bottom-left':'Bottom left','bottom-right':'Bottom right'},'top-right')}</select>`)}</div>
+    <div class="form-grid">${formField('Transcript words to delete (zero-based indexes)',`<input id="tool-delete-indexes" placeholder="e.g. 4, 5, 6">`)}
+    ${formField('Transcript time ranges to delete (start,end seconds)',`<textarea id="tool-delete-ranges" rows="2" placeholder="e.g. 12.4, 13.2"></textarea>`)}
+    ${formField('Focal X (0–1)',`<input id="tool-focal-x" type="number" min="0" max="1" step="0.01" value="0.5">`)}
+    ${formField('Focal Y (0–1)',`<input id="tool-focal-y" type="number" min="0" max="1" step="0.01" value="0.5">`)}
+    ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}</div>
+    ${progress}
     <div class="tool-grid">${grid}</div>
     <div class="actions">${button('template-save','Save current style as template','',state.toolBusy)}${button('shortcuts','Keyboard shortcuts')}</div>
-    ${result ? `<section class="panel tool-result" aria-live="polite"><h3>${escapeText(result.tool)}</h3><p>${escapeText(result.summary)} <small class="hint">(${escapeText(result.seconds)}s)</small></p><pre class="hint tool-json">${escapeText(JSON.stringify(result.result,null,2).slice(0,12000))}</pre></section>` : '<p class="hint">Pick a tool to see plain-language results here.</p>'}
+    ${resultSummary}
   </div>`;
+}
+function updateToolProgress(tool) {
+  const label = $('#tool-progress-label');
+  if (!label || !state.toolBusy) return;
+  const elapsed = Math.max(0, (performance.now() - state.toolStartedAt) / 1000);
+  const last = state.toolTimings[tool];
+  const estimate = Number.isFinite(last)
+    ? `last run ~${last.toFixed(1)}s; rough ETA ~${Math.max(0,last-elapsed).toFixed(1)}s`
+    : 'ETA calibrating · first run on this machine';
+  label.textContent = `Running ${tool} · elapsed ${clock(elapsed)} · ${estimate}`;
 }
 async function runTool(tool) {
   const preset = $('#tool-preset')?.value || state.project?.platform || 'reels';
   const profile = $('#tool-profile')?.value || 'final';
-  state.toolBusy = tool; drawTab();
+  const parseList = value => String(value || '').split(/[,\s]+/).filter(Boolean).map(Number);
+  const rangeLines = String($('#tool-delete-ranges')?.value || '').split(/\r?\n/).filter(line => line.trim());
+  const deleteRanges = rangeLines.map(line => line.split(/[,\s]+/).filter(Boolean).map(Number));
+  const payload = {preset, profile, clip_id:current()?.id,
+    delete_indexes:parseList($('#tool-delete-indexes')?.value),
+    delete_ranges:deleteRanges,
+    caption_style:$('#tool-caption-style')?.value || 'bold_punch',
+    logo_corner:$('#tool-logo-corner')?.value || 'top-right',
+    focal_x:Number($('#tool-focal-x')?.value ?? 0.5),
+    focal_y:Number($('#tool-focal-y')?.value ?? 0.5),
+    watermark_text:$('#tool-watermark-text')?.value || 'PREVIEW',
+    fetch:true};
+  state.toolBusy = tool; state.toolStartedAt = performance.now(); drawTab();
+  updateToolProgress(tool);
+  state.toolTimer = setInterval(() => updateToolProgress(tool), 500);
   try {
     const url = state.project ? projectUrl('tools/' + tool) : '/api/tools/' + tool;
-    state.toolResult = await api(url, {preset, profile, clip_id:current()?.id});
+    state.toolResult = await api(url, payload);
+    const seconds = Number(state.toolResult.seconds);
+    if (Number.isFinite(seconds) && seconds > 0) state.toolTimings[tool] = seconds;
     notice(state.toolResult.summary);
-  } finally { state.toolBusy = ''; if (state.tab === 'tools') drawTab(); }
+  } finally {
+    clearInterval(state.toolTimer); state.toolTimer = null; state.toolBusy = '';
+    if (state.tab === 'tools') drawTab();
+  }
 }
 function shortcutsDialog() {
   openDialog('Keyboard shortcuts', `<ul class="rationale">

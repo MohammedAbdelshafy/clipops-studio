@@ -7,13 +7,13 @@ import unittest
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import clipops_studio_tools as tools
 
 PROJECT = {
     "id": "b" * 32, "name": "Demo", "platform": "reels", "status": "review",
-    "source": {"name": "src.mp4", "duration": 72},
+    "source": {"name": "src.mp4", "duration": 72, "dimensions": [1920, 1080]},
     "segments": [{"start": i * 6.0, "end": i * 6.0 + 5.0,
                   "text": "Why do creators fail in 3 seconds? Stop this mistake."}
                  for i in range(12)],
@@ -24,14 +24,28 @@ PROJECT = {
 
 class ToolDispatch(unittest.TestCase):
     def test_all_non_media_tools_run(self):
-        for tool in tools.TOOLS:
-            if tool in ("audio-qc", "thumbnails", "delivery-pack"):
-                continue
-            with tempfile.TemporaryDirectory() as tmp:
-                out = tools.run_tool(tool, project=PROJECT,
-                                     clip=PROJECT["candidates"][0], root=tmp)
-            self.assertEqual(out["tool"], tool)
-            self.assertTrue(out["summary"])
+        import logging
+        media_tools = {"audio-qc", "thumbnails", "delivery-pack", "proxy-generate",
+                       "approval-pack", "render-cache", "config-logging"}
+        logger = logging.getLogger("clipops")
+        before_handlers = set(logger.handlers)
+        try:
+            for tool in tools.TOOLS:
+                if tool in media_tools:
+                    continue
+                with tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / PROJECT["id"]).mkdir()
+                    out = tools.run_tool(tool, project=PROJECT,
+                                         clip=PROJECT["candidates"][0], root=tmp,
+                                         options={"fetch": False})
+                self.assertEqual(out["tool"], tool)
+                self.assertTrue(out["summary"])
+        finally:
+            for handler in list(logger.handlers):
+                if handler not in before_handlers:
+                    logger.removeHandler(handler)
+                    handler.flush()
+                    handler.close()
 
     def test_unknown_tool_and_friendly_error(self):
         with self.assertRaises(ValueError):
@@ -75,6 +89,7 @@ class EndpointWiring(unittest.TestCase):
         cls.files = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.files.cleanup)
         cls.root = Path(cls.files.name)
+        (cls.root / PROJECT["id"]).mkdir()
         cls.engine = Mock()
         cls.engine.get_project.return_value = json.loads(json.dumps(PROJECT))
         cls.engine.list_projects.return_value = [json.loads(json.dumps(PROJECT))]
@@ -118,6 +133,32 @@ class EndpointWiring(unittest.TestCase):
         self.assertEqual(status, 400)
         payload = json.loads(body)
         self.assertTrue(payload["what_to_do"] and payload["what_was_saved"])
+
+    def test_tool_artifact_download_and_path_traversal(self):
+        auth = self.auth()
+        status, _, body = self.request(
+            "POST", f"/api/projects/{'b' * 32}/tools/caption-ass",
+            json.dumps({"clip_id": "c01", "caption_style": "minimal"}), **auth)
+        self.assertEqual(status, 200)
+        artifact = json.loads(body)["result"]["artifact"]
+        status, headers, content = self.request(
+            "GET", f"/api/projects/{'b' * 32}/tool-files/{artifact['url']}", **auth)
+        self.assertEqual(status, 200)
+        self.assertIn(b"[Script Info]", content)
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+        status, _, _ = self.request(
+            "GET", f"/api/projects/{'b' * 32}/tool-files/../outside.txt", **auth)
+        self.assertEqual(status, 404)
+
+    def test_project_edit_schedules_debounced_autosave(self):
+        auth = self.auth()
+        with patch("studio.studio_tools.schedule_project_autosave") as schedule:
+            status, _, body = self.request(
+                "POST", f"/api/projects/{'b' * 32}/edit",
+                json.dumps({"candidate_id": "c01", "title": "Updated title"}), **auth)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ok"])
+        schedule.assert_called_once_with(self.root, PROJECT)
 
     def test_archive_and_history_endpoints(self):
         auth = self.auth()

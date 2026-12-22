@@ -1,4 +1,4 @@
-"""Round-3 studio tools service: wires round-1/2 modules to the UI/API.
+"""Round-4 studio tools service: wires round-1/2 modules to the UI/API.
 
 Pure-ish dispatch layer so studio.py stays thin and every tool is testable
 without HTTP. Errors are mapped to client-understandable payloads
@@ -8,6 +8,7 @@ the server (studio.py logs them).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -33,12 +34,109 @@ import clipops_queue as queue_mod
 import clipops_templates as templates
 import clipops_thumbnails as thumbnails
 import clipops_tighten as tighten
+import clipops_transcript_edit as transcript_edit
+import clipops_reframe as reframe
+import clipops_caption_styles as caption_styles
+import clipops_brand as brand_mod
+import clipops_proxy as proxy_mod
+import clipops_approval as approval_mod
+import clipops_watermark as watermark_mod
+import clipops_archive as archive_mod
+import clipops_autosave as autosave_mod
+import clipops_cache as cache_mod
+import clipops_update as update_mod
+import clipops_config as config_mod
 
 TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "thumbnails", "posting", "moments", "broll", "bilingual",
-         "accessibility", "estimator", "templates", "queue",
-         "delivery-pack")
+         "accessibility", "estimator", "templates", "queue", "delivery-pack",
+         "transcript-edit", "reframe", "caption-ass", "brand-check",
+         "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
+         "autosave", "render-cache", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
+
+_AUTOSAVERS = {}
+
+
+def _tool_dir(root, project):
+    if root is None or not isinstance(project, dict):
+        raise ValueError("This tool needs an open local project")
+    project_id = str(project.get("id", ""))
+    if not re.fullmatch(r"[a-f0-9]{32}", project_id):
+        raise ValueError("The current project ID is invalid")
+    project_root = Path(root).resolve() / project_id
+    if not project_root.is_dir() or project_root.is_symlink():
+        raise FileNotFoundError("Project folder is unavailable")
+    directory = project_root / ".clipops-tools"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.is_symlink() or not directory.resolve().is_relative_to(project_root):
+        raise ValueError("Tool output directory is not a safe project path")
+    return directory
+
+
+def _artifact(directory, name, label):
+    path = (Path(directory) / name).resolve()
+    if not path.is_file() or Path(directory).resolve() not in path.parents:
+        raise ValueError("Generated artifact was not found in the project tools folder")
+    base = next((parent for parent in (Path(directory).resolve(), *Path(directory).resolve().parents)
+                 if parent.name == ".clipops-tools"), Path(directory).resolve())
+    return {"name": path.name, "label": label,
+            "url": path.relative_to(base).as_posix(), "bytes": path.stat().st_size}
+
+
+def _project_snapshot(project):
+    # Keep editorial/recovery state while excluding host paths and render bundles.
+    allowed = {"id", "name", "status", "style", "platform", "audience", "resolution",
+               "framing", "candidate_count", "rendered_count", "approved_count",
+               "created_at", "updated_at"}
+    snapshot = {key: project[key] for key in allowed if key in project}
+    source = project.get("source") or {}
+    if isinstance(source, dict):
+        snapshot["source"] = {key: source[key] for key in
+                              ("name", "duration", "dimensions", "size_bytes", "sha256")
+                              if key in source}
+    safe_clip_fields = ("id", "start", "end", "score", "rationale", "title",
+                        "description", "cta", "preview", "review", "editor",
+                        "selection_edited", "remove_ranges", "punch_ins")
+    snapshot["candidates"] = [
+        {key: clip[key] for key in safe_clip_fields if key in clip}
+        for clip in project.get("candidates", []) if isinstance(clip, dict)]
+    safe_segment_fields = ("start", "end", "text", "speaker", "words")
+    snapshot["segments"] = [
+        {key: segment[key] for key in safe_segment_fields if key in segment}
+        for segment in project.get("segments", []) if isinstance(segment, dict)]
+    brand = project.get("brand") or {}
+    if isinstance(brand, dict):
+        snapshot["brand"] = {key: brand[key] for key in
+                             ("text", "background", "font", "logo_corner",
+                              "logo_w", "logo_h") if key in brand}
+    snapshot["edits"] = [
+        {key: item[key] for key in ("at", "candidate", "fields")
+         if key in item}
+        for item in project.get("edits", []) if isinstance(item, dict)]
+    return snapshot
+
+
+def schedule_project_autosave(root, project):
+    """Debounce a safe local recovery snapshot after successful project edits."""
+    directory = _tool_dir(root, project)
+    key = str(directory.resolve())
+    autosaver = _AUTOSAVERS.get(key)
+    if autosaver is None:
+        autosaver = autosave_mod.Autosaver(directory / "recovery", interval_seconds=30)
+        _AUTOSAVERS[key] = autosaver
+    autosaver.schedule(_project_snapshot(project))
+    return {"scheduled": True, "interval_seconds": autosaver.interval}
+
+
+def cancel_project_autosave(root, project_id):
+    """Cancel pending autosave work when the project is explicitly deleted."""
+    project_root = Path(root).resolve() / str(project_id)
+    directory = project_root / ".clipops-tools"
+    key = str(directory.resolve())
+    autosaver = _AUTOSAVERS.pop(key, None)
+    if autosaver is not None:
+        autosaver.cancel()
 
 
 def _now():
@@ -315,6 +413,238 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                       "skipped": pack.get("skipped", []),
                       "note": "Pack built and verified in temp; use Export center ZIP for the kept copy."}
         summary = f"Delivery pack verified: {len(result['files'])} file(s)."
+    elif tool == "transcript-edit":
+        words, approximate = _words(project, clip)
+        indexes = options.get("delete_indexes", [])
+        ranges = options.get("delete_ranges", [])
+        if not isinstance(indexes, list) or any(type(i) is not int or i < 0 for i in indexes):
+            raise ValueError("Word indexes must be a list of zero-based non-negative integers")
+        if any(index >= len(words) for index in indexes):
+            raise ValueError(f"Word indexes must be below {len(words)} for this clip")
+        if not isinstance(ranges, list) or any(
+                not isinstance(pair, (list, tuple)) or len(pair) != 2
+                or any(not isinstance(v, (int, float)) or isinstance(v, bool)
+                       or not math.isfinite(v) for v in pair)
+                or pair[0] < 0 or pair[1] <= pair[0]
+                or pair[1] > float((project or {}).get("source", {}).get("duration", 0))
+                for pair in ranges):
+            raise ValueError("Delete ranges must be finite source-second pairs inside the source")
+        result = transcript_edit.keep_ranges(words, delete_indexes=indexes, delete_ranges=ranges)
+        result["word_timings_approximate"] = approximate
+        result["note"] = "Preview only. The source transcript and project were not changed."
+        summary = (f"{len(result['keep'])} retained speech ranges; "
+                   f"{len(result['dropped_slivers'])} short fragments dropped. "
+                   "Review the proposal before applying edits.")
+    elif tool == "reframe":
+        dimensions = (project or {}).get("source", {}).get("dimensions")
+        if isinstance(dimensions, dict):
+            src_w, src_h = dimensions.get("width"), dimensions.get("height")
+        elif isinstance(dimensions, (list, tuple)) and len(dimensions) == 2:
+            src_w, src_h = dimensions
+        else:
+            src_w = src_h = None
+        if not isinstance(src_w, (int, float)) or not isinstance(src_h, (int, float)):
+            raise ValueError("Source dimensions are unavailable; refresh the project analysis first")
+        focal_x = float(options.get("focal_x", 0.5))
+        focal_y = float(options.get("focal_y", 0.5))
+        if (not math.isfinite(focal_x) or not math.isfinite(focal_y)
+                or not 0 <= focal_x <= 1 or not 0 <= focal_y <= 1):
+            raise ValueError("Focal point coordinates must be between 0 and 1")
+        crop = reframe.crop_window(int(src_w), int(src_h),
+                                   focal_x=focal_x, focal_y=focal_y)
+        scenes = (reframe.detect_scenes(media_path)
+                  if media_path else {"cuts": [], "skipped": True,
+                                      "reason": "source media path unavailable"})
+        result = {"crop": crop, "scene_detection": scenes,
+                  "note": "Crop uses the selected/manual focal point. No face model is bundled; no edit was applied."}
+        summary = (f"9:16 crop proposal {crop['width']}×{crop['height']} at "
+                   f"x={crop['x']}, y={crop['y']}; {len(scenes.get('cuts', []))} scene transition(s).")
+    elif tool == "caption-ass":
+        cues = _cues(project, clip)
+        raw_rows = (project or {}).get("segments", []) or []
+        for cue in cues:
+            source_row = next((row for row in raw_rows
+                               if float(row["start"]) == cue["start"]
+                               and float(row["end"]) == cue["end"]), None)
+            if source_row and source_row.get("words"):
+                cue["words"] = source_row["words"]
+        style = options.get("caption_style", "bold_punch")
+        if style not in caption_styles.STYLES:
+            raise ValueError(f"Choose one of {sorted(caption_styles.STYLES)}")
+        preset = presets.get_preset(preset_name)
+        content = caption_styles.build_ass(cues, style=style,
+                                           width=preset.width, height=preset.height)
+        directory = _tool_dir(root, project)
+        filename = f"captions-{style}.ass"
+        (directory / filename).write_text(content, encoding="utf-8")
+        result = {"style": style, "cue_count": len(cues),
+                  "resolution": [preset.width, preset.height],
+                  "artifact": _artifact(directory, filename, "Download ASS captions")}
+        summary = f"ASS captions generated for {len(cues)} cue(s) using {style}. No render was changed."
+    elif tool == "brand-check":
+        template = (project or {}).get("brand") or {}
+        if not isinstance(template, dict):
+            raise ValueError("The project brand kit is invalid")
+        corner = options.get("logo_corner", "top-right")
+        watermark = options.get("watermark", False)
+        try:
+            logo_w = float(options.get("logo_w", 0.18))
+            logo_h = float(options.get("logo_h", 0.08))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Logo dimensions must be numeric frame fractions") from exc
+        if corner not in brand_mod.CORNERS:
+            raise ValueError(f"Logo corner must be one of {brand_mod.CORNERS}")
+        if (not math.isfinite(logo_w) or not math.isfinite(logo_h)
+                or not 0 < logo_w <= 0.5 or not 0 < logo_h <= 0.5):
+            raise ValueError("Logo width and height must be finite fractions greater than 0 and at most 0.5")
+        if type(watermark) is not bool:
+            raise ValueError("Brand watermark option must be true or false")
+        result = brand_mod.check_brand(
+            template, preset=preset_name, logo_corner=corner,
+            logo_w=logo_w, logo_h=logo_h, watermark=watermark)
+        result["note"] = "Validation report only. No logo, font, color, or watermark was changed."
+        summary = ("Brand kit checks passed." if result["ok"]
+                   else f"{len(result['issues'])} brand issue(s) need review.")
+    elif tool == "proxy-generate":
+        if not media_path:
+            raise ValueError("Proxy generation needs the original source file")
+        directory = _tool_dir(root, project) / "proxies"
+        outcome = proxy_mod.make_proxy(media_path, directory)
+        result = {key: value for key, value in outcome.items()
+                  if key not in ("proxy", "original")}
+        if not outcome.get("skipped") and outcome.get("proxy"):
+            proxy_name = Path(outcome["proxy"]).name
+            result["proxy_artifact"] = _artifact(directory, proxy_name, "Download speed-first proxy")
+            # Explicitly verify that the final source mapping resolves to the original.
+            result["final_export_source"] = Path(
+                proxy_mod.final_export_source(outcome)).name
+        summary = ("Proxy generated. It is speed-first only; all final exports remain from the original."
+                   if not outcome.get("skipped") else
+                   "Proxy generation skipped; the original remains the final-export source.")
+    elif tool == "approval-pack":
+        if not media_path or not clip or not clip.get("rendered"):
+            raise ValueError("Render the selected candidate before creating its approval pack")
+        directory = _tool_dir(root, project)
+        clip_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(clip.get("id", "clip")))[:40]
+        preview_name = f"approval-{clip_id}-preview{Path(media_path).suffix.lower()}"
+        preview_path = directory / preview_name
+        if preview_path.exists():
+            preview_path.unlink()
+        try:
+            # Same-volume hard link avoids duplicating a potentially large render.
+            os.link(media_path, preview_path)
+        except OSError as exc:
+            raise ValueError("Could not create a same-volume approval preview link; no media copy was made") from exc
+        pack = approval_mod.build_approval_pack(
+            preview_path, directory, title=str(clip.get("title") or "Clip preview"),
+            note="Review copy only. Watermarking is not applied by this approval pack.")
+        page_name = Path(pack["page"]).name
+        notes_name = Path(pack["notes"]).name
+        # Keep the tool-specific page names stable for this candidate.
+        if page_name != f"approval-{clip_id}.html":
+            target_page = directory / f"approval-{clip_id}.html"
+            Path(pack["page"]).replace(target_page)
+            page_name = target_page.name
+        if notes_name != f"approval-{clip_id}-notes.txt":
+            target_notes = directory / f"approval-{clip_id}-notes.txt"
+            Path(pack["notes"]).replace(target_notes)
+            notes_name = target_notes.name
+        result = {"external_calls": 0, "video": preview_name,
+                  "artifacts": [_artifact(directory, page_name, "Open approval page"),
+                                _artifact(directory, notes_name, "Download approval notes"),
+                                _artifact(directory, preview_name, "Download linked preview")],
+                  "note": "Static local approval pack. No approval was granted and no message was sent."}
+        summary = "Local approval pack created; reviewer action is still required."
+    elif tool == "watermark-plan":
+        watermark_final = options.get("watermark_final", False)
+        if type(watermark_final) is not bool:
+            raise ValueError("watermark_final must be true or false")
+        watermark_text = options.get("watermark_text", "PREVIEW")
+        if (not isinstance(watermark_text, str) or not watermark_text.strip()
+                or len(watermark_text) > 40
+                or any(ord(char) < 32 for char in watermark_text)):
+            raise ValueError("Watermark text must be 1–40 printable characters")
+        result = watermark_mod.render_plan(
+            profile, watermark_text=watermark_text.strip(),
+            watermark_final=watermark_final)
+        result["plan_only"] = True
+        result["note"] = "Filter plan only; it has not been applied to an existing render."
+        summary = ("Watermark filter plan prepared: " + result["note"] +
+                   " Final exports stay clean unless explicitly opted in.")
+    elif tool == "archive-restore":
+        directory = _tool_dir(root, project)
+        backup_dir = directory / "archives"
+        backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        snapshot = directory / "project-snapshot.json"
+        snapshot.write_text(json.dumps(_project_snapshot(project), ensure_ascii=False,
+                                       indent=2), encoding="utf-8")
+        sidecars = directory / "archive-sidecars"
+        sidecars.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cues = _cues(project)
+        srt_path, vtt_path = sidecars / "captions.srt", sidecars / "captions.vtt"
+        srt_path.write_text(accessibility.to_srt(cues), encoding="utf-8")
+        vtt_path.write_text(accessibility.to_vtt(cues), encoding="utf-8")
+        archived = archive_mod.archive_project(
+            [(snapshot, "project-snapshot.json"), (srt_path, "captions.srt"),
+             (vtt_path, "captions.vtt")], backup_dir,
+            name=f"clipops-{project['id']}-{uuid.uuid4().hex[:8]}")
+        restore_dir = directory / "restored" / uuid.uuid4().hex
+        restored = archive_mod.restore_archive(archived["archive"], restore_dir)
+        archive_name = Path(archived["archive"]).name
+        result = {"archive": _artifact(backup_dir, archive_name, "Download verified project backup"),
+                  "files": archived["files"], "restore": restored,
+                  "restore_folder": restore_dir.relative_to(directory).as_posix(),
+                  "scope": "Project metadata and SRT/VTT caption sidecars only. Source and rendered video files are not included."}
+        summary = ("Backup created and SHA-256 restore verified in a new folder; "
+                   "no existing files were overwritten. Source/render video excluded.")
+    elif tool == "autosave":
+        directory = _tool_dir(root, project)
+        key = str(directory.resolve())
+        autosaver = _AUTOSAVERS.get(key)
+        if autosaver is None:
+            autosaver = autosave_mod.Autosaver(directory / "recovery", interval_seconds=30)
+            _AUTOSAVERS[key] = autosaver
+        snapshot = _project_snapshot(project)
+        saved_path = autosaver.save_now(snapshot)
+        recovery = autosaver.recovery_candidate()
+        result = {"saved": bool(recovery), "saved_at": recovery.get("saved_at") if recovery else None,
+                  "recovery_available": bool(recovery), "auto_interval_seconds": 30,
+                  "artifact": _artifact(saved_path.parent, saved_path.name, "Download autosave recovery snapshot"),
+                  "note": "Recovery is offered for inspection; it is never auto-applied over the active project."}
+        summary = "Local recovery snapshot saved. Nothing was automatically restored."
+    elif tool == "render-cache":
+        if not media_path:
+            raise ValueError("Render cache lookup needs the original source file")
+        directory = _tool_dir(root, project) / "render-cache"
+        cache = cache_mod.RenderCache(directory)
+        key = cache_mod.scene_key([media_path], {
+            "preset": preset_name, "profile": profile,
+            "clip_id": (clip or {}).get("id"),
+            "start": (clip or {}).get("start"), "end": (clip or {}).get("end"),
+            "caption_style": options.get("caption_style", "bold_punch")})
+        cached = cache.lookup(key)
+        result = {"hit": bool(cached), "key": key[:16],
+                  "cached_file": cached.name if cached else None,
+                  "note": "Lookup only. A miss leaves the current renderer and output contract unchanged."}
+        summary = ("Matching cached render found." if cached else
+                   "No matching cached render; normal rendering remains unchanged.")
+    elif tool == "update-check":
+        repository = Path(__file__).resolve().parent
+        fetch = options.get("fetch", True)
+        if type(fetch) is not bool:
+            raise ValueError("Update-check fetch must be true or false")
+        result = update_mod.check_update(repository, fetch=fetch)
+        summary = ("An update is available; the checker did not pull or merge anything."
+                   if result["update_available"] else
+                   "Update check complete; no fast-forward update is available.")
+    elif tool == "config-logging":
+        directory = _tool_dir(root, project)
+        config = config_mod.load_config(Path(root) / "clipops.json")
+        # One shared root log keeps the idempotent logger useful across projects.
+        config_mod.setup_logging(Path(root) / "clipops.log", config.get("log_level", "INFO"))
+        result = {"config": config, "logging": "enabled",
+                  "log_file": "clipops.log", "secrets_exposed": False}
+        summary = "Local configuration loaded and structured logging enabled; secret environment values are not shown."
     return {"tool": tool, "summary": summary, "result": result,
             "seconds": round(time.perf_counter() - started, 4)}
 

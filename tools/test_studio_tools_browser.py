@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Small Chromium smoke for the real Tools tab and all 12 Round-4 modules."""
+import json
+import logging
+import shutil
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+import sys
+
+from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from studio import DeskServer
+
+PROJECT_ID = "d" * 32
+PROJECT = {
+    "id": PROJECT_ID, "name": "Round Four UI Smoke",
+    "platform": "reels", "status": "review", "busy": False,
+    "progress": 100, "ranked": True, "audience": "general",
+    "resolution": 1080, "framing": "center",
+    "source": {"name": "smoke-source.mp4", "duration": 1.0,
+               "dimensions": [320, 240]},
+    "segments": [
+        {"start": 0.0, "end": 0.5, "text": "A short synthetic smoke test."},
+        {"start": 0.5, "end": 1.0, "text": "No customer footage is included."},
+    ],
+    "candidates": [{
+        "id": "smoke-clip", "start": 0.0, "end": 1.0,
+        "title": "Synthetic UI smoke", "preview": "Synthetic UI smoke",
+        "score": 90, "rationale": ["Generated synthetic source fixture."],
+        "review": "approved", "editor": "Smoke reviewer", "rendered": True,
+        "remove_ranges": [], "punch_ins": [], "render": {"duration": 1.0},
+    }],
+    "edits": [], "created_at": "2026-12-22T00:00:00Z",
+    "updated_at": "2026-12-22T00:00:00Z",
+}
+
+
+class SmokeEngine:
+    def __init__(self, media):
+        self.media = Path(media)
+
+    def get_project(self, root, project_id):
+        if project_id != PROJECT_ID:
+            raise FileNotFoundError("unknown smoke project")
+        return json.loads(json.dumps(PROJECT))
+
+    def list_projects(self, root):
+        return [self.get_project(root, PROJECT_ID)]
+
+    def get_media_path(self, root, project_id, clip_id=None, kind="source"):
+        if project_id != PROJECT_ID:
+            raise FileNotFoundError("unknown smoke project")
+        return self.media
+
+
+def make_fixture(path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is required for the browser smoke test")
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "color=c=black:s=320x240:r=15:d=1",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+        "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", str(path),
+    ]
+    subprocess.run(command, check=True, timeout=20,
+                   stdin=subprocess.DEVNULL, capture_output=True)
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError("synthetic source fixture was not created")
+
+
+def main():
+    if not shutil.which("ffmpeg"):
+        raise SystemExit("BLOCKED: ffmpeg is not installed")
+    with tempfile.TemporaryDirectory(prefix="clipops-r4-browser-") as tmp:
+        root = Path(tmp)
+        project_dir = root / PROJECT_ID
+        project_dir.mkdir()
+        media = root / "smoke-source.mp4"
+        make_fixture(media)
+        server = DeskServer(0, root, SmokeEngine(media))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        logger = logging.getLogger("clipops")
+        before_handlers = set(logger.handlers)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+                context = browser.new_context(viewport={"width": 1365, "height": 950},
+                                               accept_downloads=True)
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                url = f"http://127.0.0.1:{server.server_port}"
+                page.goto(url)
+                page.goto(url + f"/#desk/{PROJECT_ID}")
+                expect(page.get_by_role("heading", name="Round Four UI Smoke")).to_be_visible(timeout=10000)
+                page.locator('button[data-tab="tools"]').click()
+                expect(page.locator("button[data-tool]")).to_have_count(28)
+
+                tools = [
+                    "transcript-edit", "reframe", "caption-ass", "brand-check",
+                    "proxy-generate", "approval-pack", "watermark-plan",
+                    "archive-restore", "autosave", "render-cache",
+                    "update-check", "config-logging",
+                ]
+                for tool in tools:
+                    button = page.locator(f'button[data-tool="{tool}"]')
+                    expect(button).to_be_visible()
+                    if tool == "transcript-edit":
+                        page.locator("#tool-delete-indexes").fill("1 2")
+                        page.locator("#tool-delete-ranges").fill("0.5, 0.9")
+                    button.click()
+                    expect(page.locator(".tool-result h3")).to_have_text(tool, timeout=45000)
+                    expect(page.locator(".tool-progress")).to_have_count(0)
+                    summary = page.locator(".tool-result p").first.inner_text()
+                    assert summary.strip(), f"{tool} returned no plain-language result"
+                    if tool == "caption-ass":
+                        with page.expect_download(timeout=10000) as download:
+                            page.locator(".tool-artifacts a").filter(has_text="ASS captions").click()
+                        assert download.value.suggested_filename.endswith(".ass")
+                    elif tool == "archive-restore":
+                        with page.expect_download(timeout=10000) as download:
+                            page.locator(".tool-artifacts a").filter(has_text="backup").click()
+                        assert download.value.suggested_filename.endswith(".zip")
+                    elif tool == "autosave":
+                        with page.expect_download(timeout=10000) as download:
+                            page.locator(".tool-artifacts a").filter(has_text="autosave").click()
+                        assert download.value.suggested_filename.endswith(".json")
+                    elif tool == "proxy-generate":
+                        with page.expect_download(timeout=10000) as download:
+                            page.locator(".tool-artifacts a").filter(has_text="proxy").click()
+                        assert download.value.suggested_filename.endswith(".mp4")
+                    elif tool == "approval-pack":
+                        with page.expect_popup() as popup:
+                            page.locator(".tool-artifacts a").filter(has_text="approval page").click()
+                        approval_page = popup.value
+                        expect(approval_page.locator("h1")).to_have_text("Synthetic UI smoke")
+                        expect(approval_page.locator("video")).to_be_visible()
+                        approval_page.close()
+                    print(f"PASS {tool}: {summary[:150]}", flush=True)
+
+                assert not errors, errors
+                print("PASS Chromium: Tools tab, 12 live modules, artifact downloads and no page errors", flush=True)
+        finally:
+            server.shutdown()
+            server.server_close()
+            for handler in list(logger.handlers):
+                if handler not in before_handlers:
+                    logger.removeHandler(handler)
+                    handler.flush()
+                    handler.close()
+
+
+if __name__ == "__main__":
+    main()

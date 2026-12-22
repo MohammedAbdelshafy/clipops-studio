@@ -43,8 +43,22 @@ class Autosaver:
     def _flush(self):
         with self._lock:
             state, self._pending = self._pending, None
-        if state is not None:
-            self.save_now(state)
+            self._timer = None
+        if state is not None and self.dir.is_dir():
+            try:
+                self.save_now(state)
+            except OSError:
+                # Project removal or a transient disk issue must not resurrect
+                # deleted folders or crash the request-handling thread.
+                LOG.warning("autosave skipped: recovery folder is unavailable", exc_info=True)
+
+    def cancel(self):
+        """Cancel pending debounced work during an explicit project deletion."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._pending = None
 
     def recovery_candidate(self, *, newer_than=0):
         """Return autosaved state if it exists and is newer than the last

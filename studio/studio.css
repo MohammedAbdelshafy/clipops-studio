@@ -130,3 +130,11 @@ html.depth-on .monitor:hover{box-shadow:0 28px 58px #0b211e24}
 .caption-style-karaoke{font-weight:700;background:linear-gradient(90deg,#b8f76f 50%,#111 50%);color:#111}
 .caption-style-minimal{font-weight:400;font-size:1rem;background:rgba(0,0,0,.65)}
 .caption-style-arabic{direction:rtl;font-weight:700}
+
+/* Round 4 tools: honest indeterminate progress and downloadable local outputs. */
+.tool-progress{display:flex;align-items:center;gap:.8rem;margin:.8rem 0;padding:.75rem 1rem;border:1px solid var(--line,#2d3940);border-radius:.7rem;background:rgba(255,255,255,.025)}
+.tool-progress progress{width:110px;height:9px;accent-color:var(--accent,#b8f76f)}
+.tool-progress span{font-size:.82rem;color:var(--muted,#9aa7ab)}
+.tool-artifacts{flex-wrap:wrap;gap:.55rem;margin:.7rem 0}
+.tool-artifacts .download{display:inline-flex;align-items:center;min-height:36px;padding:.45rem .7rem;border:1px solid var(--line,#2d3940);border-radius:.55rem;color:var(--text,#eef4f5);text-decoration:none}
+.tool-artifacts .download:hover{border-color:var(--accent,#b8f76f);color:var(--accent,#b8f76f)}

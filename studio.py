@@ -348,6 +348,27 @@ class DeskHandler(BaseHTTPRequestHandler):
             self._json(studio_tools.ExportHistory(self.server.root).list())
         elif match := re.fullmatch(rf'/api/projects/({ID})', path):
             self._json(self.server.details(match[1]))
+        elif match := re.fullmatch(rf'/api/projects/({ID})/tool-files/(.+)', path):
+            project_id, relative = match.groups()
+            parts = relative.split('/')
+            if (len(relative) > 240 or any(part in ('', '.', '..') for part in parts)
+                    or any(chr(92) in part or ':' in part or any(ord(ch) < 32 for ch in part)
+                           for part in parts)):
+                raise RequestError(404, 'Tool artifact not found.')
+            project_root = self.server.root / project_id
+            raw_tool_root = project_root / '.clipops-tools'
+            if project_root.is_symlink() or raw_tool_root.is_symlink():
+                raise RequestError(404, 'Tool artifact not found.')
+            tool_root = raw_tool_root.resolve()
+            if not tool_root.is_relative_to(project_root.resolve()):
+                raise RequestError(404, 'Tool artifact not found.')
+            candidate = tool_root.joinpath(*parts)
+            if candidate.is_symlink() or not candidate.is_file():
+                raise RequestError(404, 'Tool artifact not found.')
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(tool_root):
+                raise RequestError(404, 'Tool artifact not found.')
+            self._file(resolved, 'tool-html' if resolved.suffix.lower() == '.html' else 'tool', resolved.name)
         elif match := re.fullmatch(rf'/api/projects/({ID})/({CLIP})/cuts', path):
             self._json(self.server.engine.suggest_cuts(self.server.root, match[1], match[2]))
         elif match := re.fullmatch(rf'/api/projects/({ID})/({CLIP})/visual', path):
@@ -419,9 +440,15 @@ class DeskHandler(BaseHTTPRequestHandler):
                     return
                 status = 206
                 extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
-            if kind in ('export', 'srt', 'vtt', 'bundle'):
-                extra.append(('Content-Disposition', f'attachment; filename="{clip_id}{path.suffix.lower()}"'))
-            media_type = 'application/zip' if kind == 'bundle' else MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')
+            if kind in ('export', 'srt', 'vtt', 'bundle', 'tool'):
+                extra.append(('Content-Disposition', f'attachment; filename="{Path(str(clip_id)).name}"'))
+            elif kind == 'tool-html':
+                extra.append(('Content-Disposition', f'inline; filename="{Path(str(clip_id)).name}"'))
+            tool_types = {'.zip': 'application/zip', '.ass': 'text/plain; charset=utf-8',
+                          '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+                          '.html': 'text/html; charset=utf-8'}
+            media_type = ('application/zip' if kind == 'bundle' else
+                          tool_types.get(path.suffix.lower(), MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')))
             self._headers(status, media_type, max(0, end - start + 1), extra)
             if self.command == 'HEAD':
                 return
@@ -610,7 +637,10 @@ class DeskHandler(BaseHTTPRequestHandler):
         if set(data) - {'preset', 'profile', 'clip_id', 'topic', 'title', 'cues',
                         'count', 'min_seconds', 'max_seconds', 'duration',
                         'encoder', 'save', 'hashtags', 'headlines',
-                        'text_color', 'background_color'}:
+                        'text_color', 'background_color', 'delete_indexes',
+                        'delete_ranges', 'focal_x', 'focal_y', 'caption_style',
+                        'logo_corner', 'logo_w', 'logo_h', 'watermark',
+                        'watermark_text', 'watermark_final', 'fetch'}:
             raise RequestError(400, 'Unknown tool option.')
         project = clip = media = None
         rendered = []
@@ -627,6 +657,13 @@ class DeskHandler(BaseHTTPRequestHandler):
                 media = self.server.engine.get_media_path(
                     self.server.root, project_id,
                     clip_id=clip['id'] if kind == 'export' else None, kind=kind)
+            elif tool in ('reframe', 'proxy-generate', 'render-cache'):
+                media = self.server.engine.get_media_path(self.server.root, project_id, kind='source')
+            elif tool == 'approval-pack':
+                if not clip or not clip.get('rendered'):
+                    raise RequestError(400, 'Render the selected candidate before creating its approval pack.')
+                media = self.server.engine.get_media_path(
+                    self.server.root, project_id, clip_id=clip['id'], kind='export')
             if tool == 'delivery-pack':
                 for c in project.get('candidates', []):
                     if c.get('rendered') and c.get('review') == 'approved':
@@ -706,16 +743,23 @@ class DeskHandler(BaseHTTPRequestHandler):
                 if not data or set(data) - allowed:
                     raise RequestError(400, 'Unknown or missing editable field.')
                 engine.edit_project(root, project_id, **data)
+                # Debounced 30-second recovery snapshot after every accepted edit.
+                updated = engine.get_project(root, project_id)
+                studio_tools.schedule_project_autosave(root, updated)
             elif action == 'review':
                 if data.get('decision') not in ('assigned', 'approved', 'rejected') or not re.fullmatch(CLIP, str(data.get('clip_id', ''))):
                     raise RequestError(400, 'Choose a candidate and a valid review decision.')
                 engine.review_clip(root, project_id, data['clip_id'], data['decision'], data.get('editor', ''), rights=data.get('rights') is True)
+                updated = engine.get_project(root, project_id)
+                studio_tools.schedule_project_autosave(root, updated)
             elif action == 'review-caption':
                 if (set(data) != {'index', 'cue_key', 'reviewer'} or type(data['index']) is not int
                         or not isinstance(data['cue_key'], str) or not re.fullmatch(r'[0-9a-f]{64}', data['cue_key'])
                         or not isinstance(data['reviewer'], str)):
                     raise RequestError(400, 'Review one current caption with a named reviewer.')
                 engine.review_caption(root, project_id, data['index'], data['cue_key'], data['reviewer'])
+                updated = engine.get_project(root, project_id)
+                studio_tools.schedule_project_autosave(root, updated)
             elif action == 'render':
                 project = engine.get_project(root, project_id)
                 count, ids = data.get('render_count', 5), data.get('clip_ids')
@@ -735,6 +779,7 @@ class DeskHandler(BaseHTTPRequestHandler):
                 project = engine.get_project(root, project_id)
                 if data.get('confirm_name') != project['name']:
                     raise RequestError(400, 'Type the project name to confirm deletion.')
+                studio_tools.cancel_project_autosave(root, project_id)
                 engine.purge_project(root, project_id)
                 self.server.worker_errors.pop(project_id, None)
         self._json({'ok': True}, 202 if action in ('render', 'proxy') else 200)
