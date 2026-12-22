@@ -46,3 +46,38 @@ brew install python@3.12 ffmpeg fontconfig
 bash START_CLIPOPS.sh --check   # health check first
 bash START_CLIPOPS.sh           # no PATH workaround needed
 ```
+
+## Round 2 (same day, founder: "do all of these too")
+
+All 18 are tested modules (`test_enhancements_round2.py`, incl. real
+ffmpeg integration for audio QC, thumbnails, proxy, scene detection and
+the estimator benchmark). Not yet wired into the studio UI.
+
+| # | Enhancement | Module |
+|---|---|---|
+| 1 | Hook variants (5 ranked, rule-based offline) | `clipops_hooks.py` |
+| 2 | B-roll/cutaway suggestions (dead air, talking-head) | `clipops_broll.py` |
+| 3 | Silence + filler tighten proposals (EN + Arabic fillers) | `clipops_tighten.py` |
+| 4 | Loudness/audio QC (ffmpeg loudnorm, pass/fail, reported skips) | `clipops_audio_qc.py` |
+| 5 | Thumbnail A/B pack (3 frames + headlines + platform sizes) | `clipops_thumbnails.py` |
+| 6 | Posting pack (title/description/tags/comments/window guidance) | `clipops_posting.py` |
+| 7 | Transcript-based editing (delete words -> keep ranges) | `clipops_transcript_edit.py` |
+| 8 | Scene detection + smart reframing crop math | `clipops_reframe.py` |
+| 9 | Caption styles (karaoke/bold/minimal/Arabic RTL ASS) | `clipops_caption_styles.py` |
+| 10 | Brand kit enforcement (logo safe-area, contrast, font, watermark) | `clipops_brand.py` |
+| 11 | Proxy workflow (edit fast, final always from original) | `clipops_proxy.py` |
+| 12 | Make 3 clips from long video (heuristic proposals + hooks) | `clipops_moments.py` |
+| 13 | Client approval pack (static HTML, zero external calls) | `clipops_approval.py` |
+| 14 | Render time/size estimator + local benchmark calibration | `clipops_estimator.py` |
+| 15 | Watermarked preview vs clean final (final clean by default) | `clipops_watermark.py` |
+| 16 | Backup/archive zip + SHA-256 manifest + verified restore | `clipops_archive.py` |
+| 17 | Arabic/English bilingual captions + RTL checks | `clipops_bilingual.py` |
+| 18 | Accessibility pack (SRT/VTT sidecars, transcript, QC report) | `clipops_accessibility.py` |
+
+Quality/speed: proposals never edit destructively; previews/proxies are
+labelled speed-first; finals stay clean and full-quality from the
+original. Measured on the build VM: hooks ~4.7ms, ASS build (200 cues)
+~0.8ms, bilingual merge (200 cues) ~4.3ms, moments (200 cues) ~315ms,
+estimator benchmark ~1.2x realtime (1080x1920 veryfast). Heuristics
+(hooks, moments, B-roll) and macOS/VideoToolbox remain unvalidated on
+real client footage / a real Mac.
