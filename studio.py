@@ -26,6 +26,7 @@ import clipops_skill_checks
 import clipops_scene_review
 import pilot_caption_review
 import studio_delivery
+import clipops_history
 import clipops_studio_tools as studio_tools
 
 LOG = logging.getLogger('clipops.studio')
@@ -312,6 +313,10 @@ class DeskHandler(BaseHTTPRequestHandler):
         return value
 
     def _get(self, path):
+        history_match = re.fullmatch(rf'/api/projects/({ID})/edit-history', path)
+        if history_match:
+            self._json(clipops_history.summary(self.server.root, history_match.group(1)))
+            return
         if path == '/' and self.server.dev_tunnel and not self._devtunnel_has_session():
             page = ("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pair ClipOps Studio</title><style>body{font:16px system-ui;background:#0c1520;color:#edf8fa;max-width:32rem;margin:10vh auto;padding:2rem}input,button{font:inherit;padding:.8rem;width:100%;box-sizing:border-box;margin:.7rem 0}button{background:#b8f76f;border:0;border-radius:.7rem}input{background:#172739;color:white;border:1px solid #496078}</style></head><body><h1>ClipOps Studio · Private Pairing</h1><p>Sign in to your Microsoft or GitHub Dev Tunnel first. Enter the one-time code printed in your ClipOps laptop terminal. Never share it.</p><form action="/api/devtunnel/pair" method="post"><label for="code">One-time pairing code</label><input id="code" name="code" type="password" required minlength="32" maxlength="32" autocomplete="one-time-code"><button type="submit">Connect this browser</button></form></body></html>""").encode('utf-8')
             self._headers(200, 'text/html; charset=utf-8', len(page))
@@ -712,6 +717,21 @@ class DeskHandler(BaseHTTPRequestHandler):
             return
         if path == '/api/import':
             self._upload()
+            return
+        history_match = re.fullmatch(rf'/api/projects/({ID})/edit-history/(undo|redo)', path)
+        if history_match:
+            project_id, direction = history_match.groups()
+            data = self._read_json()
+            if data.get('confirm') is not True or not isinstance(data.get('revision'), str):
+                raise RequestError(400, 'Confirm the action and provide the current project revision.')
+            with self.server.lock:
+                if project_id in self.server.active:
+                    raise RequestError(409, 'Wait for the current job to finish.')
+            result = clipops_history.restore(
+                self.server.root, project_id, direction, expected_revision=data['revision'])
+            updated = result.pop('project')
+            studio_tools.schedule_project_autosave(self.server.root, updated)
+            self._json(result)
             return
         match = re.fullmatch(rf'/api/projects/({ID})/(edit|review|review-caption|render|proxy|purge|propose|search-moments)', path)
         if not match:

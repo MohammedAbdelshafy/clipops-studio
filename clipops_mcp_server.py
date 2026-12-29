@@ -26,6 +26,7 @@ import clipops_studio_tools as studio_tools
 import clipops_creative_review as creative_review
 import pilot
 import pilot_intelligence
+import clipops_history
 
 LOG = logging.getLogger("clipops.mcp")
 VERSION = "0.1.0"
@@ -107,6 +108,20 @@ def _public_clip(clip: dict) -> dict:
                              "upscaled", "encoder", "encoder_requested", "warnings")
                             if key in render}
     return result
+
+
+def _public_history_summary(summary: dict) -> dict:
+    return {
+        "project_id": summary.get("project_id"),
+        "revision": summary.get("revision"),
+        "undo_count": summary.get("undo_count", 0),
+        "redo_count": summary.get("redo_count", 0),
+        "latest_undo": summary.get("latest_undo"),
+        "maximum_depth": summary.get("maximum_depth", 50),
+        "storage": summary.get("storage", "private_compressed_local_project"),
+        "media_included": summary.get("media_included", False),
+        "maximum_history_bytes": summary.get("maximum_history_bytes", clipops_history.MAX_HISTORY_BYTES),
+    }
 
 
 def _public_project_summary(project: dict) -> dict:
@@ -252,6 +267,21 @@ class ClipOpsMCPServer:
                           "uses local FFmpeg and does not apply cuts.")
         return _json_safe(result)
 
+    def preview_candidate_edit(self, arguments: dict) -> dict:
+        """Build a read-only, source-bounded candidate edit proposal."""
+        project = self._project(arguments.get("project_id"))
+        clip = self._candidate(project, arguments.get("candidate_id"))
+        instruction = arguments.get("instruction")
+        proposal = creative_review.propose_edit(
+            clip, instruction, project.get("source", {}).get("duration"))
+        return {
+            "candidate": _public_clip(clip),
+            "proposal": proposal,
+            "proposal_only": True,
+            "note": ("Read-only preview. Nothing was changed. Review source audio and transcript "
+                     "context; apply_candidate_edit requires explicit confirmation and current timing."),
+        }
+
     def apply_candidate_edit(self, arguments: dict) -> dict:
         if arguments.get("confirm") is not True:
             raise ValueError("Set confirm=true only after reviewing the exact proposed candidate changes")
@@ -344,17 +374,38 @@ class ClipOpsMCPServer:
                      "This is project duplication, not shared multi-timeline editing."),
         }
 
+    def get_history(self, arguments: dict) -> dict:
+        project_id = _project_id(arguments.get("project_id"))
+        return _public_history_summary(clipops_history.summary(self.root, project_id))
+
+    def restore_history(self, arguments: dict) -> dict:
+        if arguments.get("confirm") is not True:
+            raise ValueError("Set confirm=true only after inspecting the current history and project revision")
+        project_id = _project_id(arguments.get("project_id"))
+        direction = arguments.get("direction")
+        if direction not in ("undo", "redo"):
+            raise ValueError("direction must be undo or redo")
+        expected_revision = arguments.get("expected_revision")
+        result = clipops_history.restore(
+            self.root, project_id, direction, expected_revision=expected_revision)
+        updated = result.pop("project")
+        studio_tools.schedule_project_autosave(self.root, updated)
+        return result
+
     def call_tool(self, name: str, arguments: Any) -> dict:
         args = _object(arguments, "arguments")
         methods = {
-            "list_projects": self.list_projects,
+            "list_projects": lambda _args: self.list_projects(),
             "get_timeline": self.get_timeline,
             "search_transcript": self.search_transcript,
             "propose_cuts": self.propose_cuts,
             "inspect_candidate": self.inspect_candidate,
+            "preview_candidate_edit": self.preview_candidate_edit,
             "apply_candidate_edit": self.apply_candidate_edit,
             "apply_transcript_revision": self.apply_transcript_revision,
             "create_project_version": self.create_project_version,
+            "get_edit_history": self.get_history,
+            "restore_edit_history": self.restore_history,
         }
         method = methods.get(name)
         if method is None:
@@ -427,6 +478,32 @@ TOOL_DEFINITIONS = [
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
     },
     {
+        "name": "preview_candidate_edit",
+        "description": "Preview a bounded candidate edit instruction without mutating the project. Use this first; inspect the proposal and source context, then call apply_candidate_edit with explicit confirmation and current timing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+                "candidate_id": {"type": "string", "minLength": 1, "maxLength": 32},
+                "instruction": {"type": "string", "minLength": 1, "maxLength": 1000}
+            },
+            "required": ["project_id", "candidate_id", "instruction"],
+            "additionalProperties": False
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "candidate": {"type": "object"},
+                "proposal": {"type": "object"},
+                "proposal_only": {"type": "boolean", "const": True},
+                "note": {"type": "string"}
+            },
+            "required": ["candidate", "proposal", "proposal_only", "note"],
+            "additionalProperties": False
+        },
+        "annotations": {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}
+    },
+    {
         "name": "apply_candidate_edit",
         "description": "Apply reviewed metadata or source-time cut changes to one candidate. Requires confirm=true and the current expected start/end from get_timeline. Approval is reset as required; never renders or publishes.",
         "inputSchema": {
@@ -461,10 +538,17 @@ TOOL_DEFINITIONS = [
                 "expected_transcript_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
                 "segments": {
                     "type": "array", "minItems": 1, "maxItems": MAX_TRANSCRIPT_SEGMENTS,
-                    "items": {"type": "object", "required": ["start", "end", "text"],
-                              "properties": {"start": {"type": "number"}, "end": {"type": "number"},
-                                             "text": {"type": "string"}, "speaker": {"type": "string"},
-                                             "words": {"type": "array"}},
+                    "items": {
+                        "type": "object",
+                        "required": ["start", "end", "text"],
+                        "properties": {
+                            "start": {"type": "number"},
+                            "end": {"type": "number"},
+                            "text": {"type": "string"},
+                            "speaker": {"type": "string"},
+                            "words": {"type": "array"},
+                        },
+                    },
                 },
                 "confirm": {"type": "boolean"},
             },
@@ -472,6 +556,74 @@ TOOL_DEFINITIONS = [
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "get_edit_history",
+        "description": "Inspect local project undo/redo counts and a revision token. Read-only; does not change the project.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"project_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"}},
+            "required": ["project_id"], "additionalProperties": False,
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "undo_count": {"type": "integer", "minimum": 0},
+                "redo_count": {"type": "integer", "minimum": 0},
+                "latest_undo": {
+                    "anyOf": [
+                        {"type": "object", "properties": {
+                            "revision": {"type": "string"},
+                            "at": {"type": "string"},
+                            "candidate": {"type": ["string", "null"]},
+                            "fields": {"type": "array", "items": {"type": "string"}}
+                        }, "required": ["revision", "at", "candidate", "fields"], "additionalProperties": False},
+                        {"type": "null"}
+                    ]
+                },
+                "maximum_depth": {"type": "integer"},
+                "storage": {"type": "string"},
+                "media_included": {"type": "boolean"},
+                "maximum_history_bytes": {"type": "integer"}
+            },
+            "required": ["project_id", "revision", "undo_count", "redo_count", "latest_undo",
+                         "maximum_depth", "storage", "media_included", "maximum_history_bytes"],
+            "additionalProperties": False
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "restore_edit_history",
+        "description": "Undo or redo one editorial project revision. Requires explicit confirmation and the exact current revision returned by get_edit_history. Every restored render, QC, caption review and approval is invalidated.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+                "direction": {"type": "string", "enum": ["undo", "redo"]},
+                "expected_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["project_id", "direction", "expected_revision", "confirm"],
+            "additionalProperties": False,
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "enum": ["undo", "redo"]},
+                "undo_count": {"type": "integer", "minimum": 0},
+                "redo_count": {"type": "integer", "minimum": 0},
+                "revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "invalidated_render_count": {"type": "integer", "minimum": 0},
+                "note": {"type": "string"}
+            },
+            "required": ["direction", "undo_count", "redo_count", "revision",
+                         "invalidated_render_count", "note"],
+            "additionalProperties": False
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": True,
+                        "idempotentHint": False, "openWorldHint": False},
     },
     {
         "name": "create_project_version",

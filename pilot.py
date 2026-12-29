@@ -25,6 +25,7 @@ import pilot_caption_review
 import pilot_intelligence
 import pilot_qc
 import clipops_scene_review
+import clipops_history
 
 MAX_MEDIA = pilot_qc.MAX_SOURCE_BYTES
 MAX_TRANSCRIPT = 24 * 1024**2
@@ -489,6 +490,7 @@ def edit_project(root, job_id, **updates):
             if expected != actual:
                 raise ValueError("Clip timing changed elsewhere. Refresh and review it before editing.")
         original = json.dumps(state, sort_keys=True)
+        history_rollback = None
         key_settings = ("style", "platform", "resolution", "framing", "brand", "speaker_positions")
         new = settings(*(updates.get(key, state[key]) for key in key_settings))
         for key in ("cleanup", "push_in"):
@@ -564,8 +566,19 @@ def edit_project(root, job_id, **updates):
                      "fields": sorted(updates.keys() - {"candidate_id", "expected_timing", "expected_transcript_sha256"})}
             if clip_fields:
                 entry["selection"] = {key: clip[key] for key in ("start", "end", "remove_ranges", "punch_ins") if key in clip}
+            # Bounded path-free project-state journal. Undo restores editorial
+            # metadata only; media and old approvals are never resurrected.
+            state["history"], history_rollback = clipops_history.record_before_edit(
+                directory, json.loads(original), entry)
             state["edits"] = (state.get("edits", []) + [entry])[-100:]
-        save_state(directory, state)
+        try:
+            save_state(directory, state)
+        except BaseException:
+            if history_rollback is not None:
+                clipops_history.rollback_record(directory, history_rollback)
+            raise
+        if history_rollback is not None:
+            clipops_history.finalize_record(directory)
         housekeep(directory, state)
     return get_project(root, job_id)
 

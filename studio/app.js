@@ -12,7 +12,7 @@ const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], captionStyle:'bold', showArchived:false};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], editHistory:null, captionStyle:'bold', showArchived:false};
 let noticeTimer;
 
 function clock(seconds) {
@@ -100,7 +100,7 @@ function setNav() {
 }
 function setClip(project, newId) {
   if (state.project?.id !== project.id) {
-    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null;
+    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null; state.editHistory = null;
   }
   state.project = project;
   const preferred = newId || state.clipId;
@@ -115,9 +115,13 @@ async function route() {
     id ||= state.project?.id || state.projects[0]?.id;
     if (id) {
       if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('Invalid project link. Choose a project from the library.');
-      const project = await api(`/api/projects/${id}`);
+      const [project, history] = await Promise.all([
+        api('/api/projects/' + id),
+        api('/api/projects/' + id + '/edit-history').catch(() => null),
+      ]);
       if (version !== state.version) return;
       setClip(project);
+      state.editHistory = history ? {projectId:id, ...history} : null;
     }
   }
   draw();
@@ -125,12 +129,18 @@ async function route() {
 async function refresh() {
   const version = ++state.version;
   const projectId = state.project?.id;
-  const [projects, project] = await Promise.all([api('/api/projects'), projectId ? api(`/api/projects/${projectId}`) : Promise.resolve(null)]);
+  const [projects, project, history] = await Promise.all([
+    api('/api/projects'),
+    projectId ? api('/api/projects/' + projectId) : Promise.resolve(null),
+    projectId ? api('/api/projects/' + projectId + '/edit-history').catch(() => null) : Promise.resolve(null),
+  ]);
   if (version !== state.version) return;
   state.projects = projects;
   if (project) setClip(project);
+  state.editHistory = history && projectId ? {projectId, ...history} : null;
   draw();
 }
+
 function library() {
   const projects = state.projects;
   const hero = `<section class="library-hero" aria-labelledby="studio-hero-title">
@@ -214,10 +224,9 @@ function timingSnapshot(clip) {
     remove_ranges:(clip.remove_ranges || []).map(pair => pair.map(Number)),
     punch_ins:(clip.punch_ins || []).map(item => ({start:Number(item.start),end:Number(item.end),scale:Number(item.scale)}))};
 }
-function timingKey(projectId, clipId) { return projectId + ':' + clipId; }
-function timingHistory(projectId, clipId) {
-  const key = timingKey(projectId,clipId);
-  return state.timelineHistory[key] ||= {undo:[],redo:[],expected:null};
+function projectHistoryCounts(projectId) {
+  const history = state.editHistory;
+  return history?.projectId === projectId ? history : {undo_count:0, redo_count:0};
 }
 function sameTiming(a,b) { return JSON.stringify(a) === JSON.stringify(b); }
 function timelineRect(clip, start, end, cls, label) {
@@ -231,14 +240,14 @@ function timelineRect(clip, start, end, cls, label) {
 function timeline() {
   const c = current(), p = state.project;
   if (!c) return empty('No selection timeline','Select a candidate to inspect its source timing.');
-  const h = timingHistory(p.id,c.id), draft = state.cutDraft || {};
+  const h = projectHistoryCounts(p.id), draft = state.cutDraft || {};
   const cues = (p.segments || []).filter(s => s.start < c.end && s.end > c.start);
   const rendered = Boolean(c.rendered && !state.sourceView);
   const removals = (c.remove_ranges || []).map(([a,b]) => timelineRect(c,a,b,'timeline-cut',`Removed ${a}–${b} seconds`)).join('');
   const captions = cues.slice(0,400).map(s => timelineRect(c,s.start,s.end,'timeline-caption',`${s.start}–${s.end}: ${s.text}`)).join('');
   const zooms = (c.punch_ins || []).map(z => timelineRect(c,z.start,z.end,'timeline-zoom',`${z.scale}× zoom, ${z.start}–${z.end} seconds`)).join('');
   const lane = (name, contents) => `<div class="timeline-row"><span>${name}</span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="24" rx="3" class="timeline-base"/>${contents}</svg></div>`;
-  return `<div class="timeline-head"><div><h2>Selection timeline</h2><p class="hint">Source seconds · ${Number(c.start).toFixed(3)}–${Number(c.end).toFixed(3)}</p></div><div class="actions">${button('timing-undo','Undo timing','',p.busy || !h.undo.length)}${button('timing-redo','Redo timing','',p.busy || !h.redo.length)}</div></div>
+  return `<div class="timeline-head"><div><h2>Selection timeline</h2><p class="hint">Source seconds · ${Number(c.start).toFixed(3)}–${Number(c.end).toFixed(3)}</p></div><div class="actions">${button('timing-undo','Undo last edit','',p.busy || !h.undo_count)}${button('timing-redo','Redo edit','',p.busy || !h.redo_count)}</div></div>
     <div class="timeline-tracks" role="img" aria-label="Video and audio selection with ${c.remove_ranges?.length || 0} removed intervals, ${cues.length} caption cues and ${c.punch_ins?.length || 0} punch-in${c.punch_ins?.length === 1 ? '' : 's'}">
       ${lane('Video + audio',`<rect x="0" y="2" width="1000" height="20" class="timeline-media"/>${removals}`)}
       ${lane('Captions',captions)}${lane('Punch-ins',zooms)}
@@ -252,7 +261,7 @@ function timeline() {
       <label>Cut end (s)<input name="end" type="number" step="0.001" min="${Number(c.start)}" max="${Number(c.end)}" required value="${escapeText(draft.end ?? '')}"></label>
       ${button('cut-mark-end','Mark end')}
       <button class="button dark" ${p.busy ? 'disabled' : ''}>Remove interval</button>
-    </form><p class="hint timeline-note">Changing clip boundaries clears reviewed cuts and punch-ins. Timing changes require a new render and approval. Undo and redo cover timing in this browser session only.</p>`;
+    </form><p class="hint timeline-note">Changing clip boundaries clears reviewed cuts and punch-ins. Timing changes require a new render and approval. This timeline shows your selection, caption cues and punch-ins. Use Project edit history to undo saved edits across the Studio and connected agents.</p>`;
 }
 function drawTimeline() {
   const target = $('#timeline-editor');
@@ -271,8 +280,68 @@ function details() {
   const c = current();
   if (!c) return empty('No clip selected','Select a candidate once analysis finishes.');
   const warnings = (c.render?.warnings || []).map(w => `<p class="caption-notice">${escapeText(w)}</p>`).join('');
-  return `<div class="detail-grid"><form id="details-form"><div class="form-grid">${formField('Clip title', `<input name="title" required maxlength="160" value="${escapeText(c.title)}" dir="auto">`, true)}${formField('Start (source seconds)',`<input name="start" type="number" step="0.001" min="0" required value="${Number(c.start)}">`)}${formField('End (source seconds)',`<input name="end" type="number" step="0.001" min="0.01" required value="${Number(c.end)}">`)}${formField('Description',`<textarea name="description" rows="2" dir="auto">${escapeText(c.description)}</textarea>`,true)}${formField('Call to action',`<input name="cta" value="${escapeText(c.cta)}" dir="auto">`,true)}</div><div class="form-footer"><button class="button dark" ${state.project.busy ? 'disabled' : ''}>Save clip edits</button>${button('cut-dialog','Review pause and filler cuts','',state.project.busy)}${button('punch-dialog','Edit punch-ins','',state.project.busy)}${button('render-one','Render this clip','',state.project.busy)}</div></form><aside><h3>Selection rationale</h3><p class="hint">${c.selection_edited ? 'Original selection score' : 'Editorial score'} · ${escapeText(c.score)} points</p>${c.render_error ? `<p class="error-banner">${escapeText(c.render_error)}</p>` : ''}${warnings}${c.render?.framing_reason ? `<p class="hint">${escapeText(c.render.framing_reason)}</p>` : ''}${c.render?.encoder ? `<p class="hint">Encoder · ${escapeText(c.render.encoder)}${c.render.encoder_requested && c.render.encoder_requested !== c.render.encoder ? ` (requested ${escapeText(c.render.encoder_requested)})` : ''}</p>` : ''}<ul class="rationale">${(Array.isArray(c.rationale) ? c.rationale : [c.rationale]).filter(Boolean).map(reason => `<li>${escapeText(reason)}</li>`).join('')}</ul>${(state.project.edits || []).some(e => e.candidate === c.id) ? `<details><summary>Selection edit history</summary><ul class="rationale">${state.project.edits.filter(e => e.candidate === c.id).slice(-6).reverse().map(e => `<li>${escapeText(new Date(e.at).toLocaleString())} · ${escapeText(e.fields.map(x => x.replaceAll('_',' ')).join(', '))}</li>`).join('')}</ul></details>` : ''}</aside></div>`;
+  return `<div class="detail-grid"><form id="details-form"><div class="form-grid">${formField('Clip title', `<input name="title" required maxlength="160" value="${escapeText(c.title)}" dir="auto">`, true)}${formField('Start (source seconds)',`<input name="start" type="number" step="0.001" min="0" required value="${Number(c.start)}">`)}${formField('End (source seconds)',`<input name="end" type="number" step="0.001" min="0.01" required value="${Number(c.end)}">`)}${formField('Description',`<textarea name="description" rows="2" dir="auto">${escapeText(c.description)}</textarea>`,true)}${formField('Call to action',`<input name="cta" value="${escapeText(c.cta)}" dir="auto">`,true)}</div><div class="form-footer"><button class="button dark" ${state.project.busy ? 'disabled' : ''}>Save clip edits</button>${button('cut-dialog','Review pause and filler cuts','',state.project.busy)}${button('punch-dialog','Edit punch-ins','',state.project.busy)}${button('edit-history','Project edit history','',state.project.busy)}${button('render-one','Render this clip','',state.project.busy)}</div></form><aside><h3>Selection rationale</h3><p class="hint">${c.selection_edited ? 'Original selection score' : 'Editorial score'} · ${escapeText(c.score)} points</p>${c.render_error ? `<p class="error-banner">${escapeText(c.render_error)}</p>` : ''}${warnings}${c.render?.framing_reason ? `<p class="hint">${escapeText(c.render.framing_reason)}</p>` : ''}${c.render?.encoder ? `<p class="hint">Encoder · ${escapeText(c.render.encoder)}${c.render.encoder_requested && c.render.encoder_requested !== c.render.encoder ? ` (requested ${escapeText(c.render.encoder_requested)})` : ''}</p>` : ''}<ul class="rationale">${(Array.isArray(c.rationale) ? c.rationale : [c.rationale]).filter(Boolean).map(reason => `<li>${escapeText(reason)}</li>`).join('')}</ul>${(state.project.edits || []).some(e => e.candidate === c.id) ? `<details><summary>Selection edit history</summary><ul class="rationale">${state.project.edits.filter(e => e.candidate === c.id).slice(-6).reverse().map(e => `<li>${escapeText(new Date(e.at).toLocaleString())} · ${escapeText(e.fields.map(x => x.replaceAll('_',' ')).join(', '))}</li>`).join('')}</ul></details>` : ''}</aside></div>`;
 }
+async function openProjectHistory() {
+  if (!state.project) return;
+  const projectId = state.project.id;
+  const summary = await api(`/api/projects/${projectId}/edit-history`);
+  if (state.project?.id !== projectId) return;
+  state.editHistory = {projectId, ...summary};
+  const undoDisabled = !summary.undo_count || state.project.busy;
+  const redoDisabled = !summary.redo_count || state.project.busy;
+  const latest = summary.latest_undo;
+  const latestText = latest
+    ? `<p class="hint">Latest saved edit · ${escapeText(new Date(latest.at).toLocaleString())} · ${escapeText((latest.fields || []).map(x => x.replaceAll('_',' ')).join(', '))}</p>`
+    : '<p class="hint">No saved edits yet. The next saved project change starts the history.</p>';
+  openDialog('Project edit history',
+    `<p class="hint">${summary.undo_count} undo step(s) · ${summary.redo_count} redo step(s) · maximum depth ${summary.maximum_depth}</p>
+    ${latestText}
+    <div class="actions">${button('project-history-undo','Undo last saved edit','danger',undoDisabled)}${button('project-history-redo','Redo saved edit','',redoDisabled)}</div>
+    <p class="hint">History is shared with connected editing agents and stored locally. Undo/redo restores editorial project state only. It clears rendered output validity, technical QC, caption review and delivery approval; review and render again before delivery. Existing source media is not modified.</p>`);
+}
+async function restoreProjectHistory(direction, options={}) {
+  const projectId = state.project?.id;
+  if (!projectId) return;
+  let history = state.editHistory;
+  if (!history || history.projectId !== projectId) {
+    const summary = await api('/api/projects/' + projectId + '/edit-history');
+    if (state.project?.id !== projectId) return;
+    history = {projectId, ...summary};
+    state.editHistory = history;
+  }
+  const count = direction === 'undo' ? history.undo_count : history.redo_count;
+  if (!count) {
+    notice(direction === 'undo' ? 'Nothing to undo in this project.' : 'Nothing to redo in this project.');
+    return;
+  }
+  if (state.busy || state.project.busy) return;
+  state.busy = true;
+  let result;
+  try {
+    result = await api('/api/projects/' + projectId + '/edit-history/' + direction, {
+      confirm:true, revision:history.revision,
+    });
+  } catch (error) {
+    const stale = /changed since history inspection/i.test(error.message);
+    if (stale && state.project?.id === projectId) {
+      state.busy = false;
+      await refresh();
+      throw new Error('Project changed since history inspection. The latest revision is now shown; review it before retrying.');
+    }
+    throw error;
+  } finally {
+    state.busy = false;
+  }
+  if (state.project?.id !== projectId) return;
+  if ($('#dialog').open) closeDialog();
+  state.editHistory = null;
+  state.cutDraft = null;
+  await refresh();
+  notice(options.successMessage || result.note ||
+    ('Project edit ' + direction + ' complete. Review and rerender before delivery.'));
+}
+
 function transcriptList() {
   const all = state.project.segments;
   const query = state.query.toLocaleLowerCase();
@@ -760,7 +829,6 @@ async function ensureCurrentTiming(projectId, clipId, expected) {
   const latest = await api(`/api/projects/${projectId}`);
   const clip = latest.candidates.find(item => item.id === clipId);
   if (!clip || !sameTiming(timingSnapshot(clip),expected)) {
-    delete state.timelineHistory[timingKey(projectId,clipId)];
     if (state.project?.id === projectId) { setClip(latest); draw(); }
     throw new Error('Clip timing changed elsewhere. The latest selection is shown; review it before editing.');
   }
@@ -771,54 +839,20 @@ async function editRequest(data, message) {
   const timingEdit = clipId === state.clipId && ['start','end','remove_ranges','punch_ins'].some(key => key in data);
   const before = timingEdit ? timingSnapshot(current()) : null;
   if (timingEdit) await ensureCurrentTiming(projectId,clipId,before);
-  await api(`/api/projects/${projectId}/edit`, timingEdit ? {...data,expected_timing:before} : data);
+  await api('/api/projects/' + projectId + '/edit', timingEdit ? {...data,expected_timing:before} : data);
   if ($('#dialog').open) closeDialog();
   if (state.project?.id !== projectId) return;
+  state.editHistory = null;
   await refresh();
-  if (timingEdit && state.project?.id === projectId) {
-    const clip = state.project.candidates.find(item => item.id === clipId);
-    if (clip) {
-      const after = timingSnapshot(clip), history = timingHistory(projectId,clipId);
-      if (!sameTiming(before,after)) {
-        if (history.expected && !sameTiming(history.expected,before)) { history.undo = []; history.redo = []; }
-        history.undo.push(before);
-        if (history.undo.length > 50) history.undo.shift();
-        history.redo = []; history.expected = after;
-        drawTimeline();
-      }
-    }
-  }
   notice(message);
 }
 async function restoreTiming(direction) {
-  if (state.busy || state.project.busy) return;
-  const projectId = state.project.id, clipId = state.clipId, history = timingHistory(projectId,clipId);
-  const from = direction === 'undo' ? history.undo : history.redo;
-  if (!from.length) return;
-  state.busy = true;
-  try {
-    const before = timingSnapshot(current());
-    if (!sameTiming(history.expected,before)) {
-      delete state.timelineHistory[timingKey(projectId,clipId)]; drawTimeline();
-      throw new Error('Clip timing changed. Earlier timing history was cleared.');
-    }
-    await ensureCurrentTiming(projectId,clipId,before);
-    const target = from[from.length - 1];
-    await api(`/api/projects/${projectId}/edit`,{candidate_id:clipId,...target,expected_timing:before});
-    if (state.project?.id !== projectId) return;
-    await refresh();
-    const clip = state.project?.candidates.find(item => item.id === clipId);
-    if (!clip || !sameTiming(timingSnapshot(clip),target)) {
-      delete state.timelineHistory[timingKey(projectId,clipId)]; drawTimeline();
-      throw new Error('Timing history no longer matches the saved selection.');
-    }
-    from.pop();
-    const to = direction === 'undo' ? history.redo : history.undo;
-    to.push(before); history.expected = timingSnapshot(clip);
-    state.cutDraft = null; drawTimeline();
-    notice(`${direction === 'undo' ? 'Undid' : 'Redid'} timing. Rerender and review before delivery.`);
-  } finally { state.busy = false; }
+  if (state.project?.busy) return;
+  await restoreProjectHistory(direction, {
+    successMessage: (direction === 'undo' ? 'Undid' : 'Redid') + ' timing. Rerender and review before delivery.',
+  });
 }
+
 async function renderRequest(ids=null) {
   await api(projectUrl('render'), {render_count:ids?.length || 5, clip_ids:ids});
   if ($('#dialog').open) closeDialog(); await refresh(); notice('Added to the local render queue.');
@@ -927,6 +961,7 @@ document.addEventListener('click', async event => {
       const queued = await api(projectUrl('re-export'), {history_id:node.dataset.reexport});
       notice(queued.note); await refresh(); return;
     }
+    if (node.dataset.action === 'edit-history') { await openProjectHistory(); return; }
     if (node.dataset.cutAppend !== undefined) {
       const field = $('#cuts-form textarea'), range = node.dataset.start + ', ' + node.dataset.end;
       if (!field.value.split('\n').includes(range)) field.value = [field.value.trim(), range].filter(Boolean).join('\n');
@@ -989,6 +1024,8 @@ document.addEventListener('click', async event => {
       case 'punch-dialog': punchDialog(); break;
       case 'timing-undo': case 'timing-redo':
         await restoreTiming(node.dataset.action === 'timing-undo' ? 'undo' : 'redo'); break;
+      case 'project-history-undo': case 'project-history-redo':
+        await restoreProjectHistory(node.dataset.action === 'project-history-undo' ? 'undo' : 'redo'); break;
       case 'cut-mark-start': case 'cut-mark-end': {
         const video = $('#video'), c = current();
         if (!video || video.readyState < 1 || video.seeking) throw new Error('Wait for the video to finish seeking before marking a cut.');
@@ -1192,21 +1229,28 @@ function shortcutsDialog() {
     <li><strong>Space</strong> — play / pause preview</li>
     <li><strong>J / K</strong> — previous / next candidate</li>
     <li><strong>1–6</strong> — switch inspector tabs (Details, Captions, Creative, Tools, Settings, Review)</li>
-    <li><strong>Ctrl+Z</strong> — undo last caption edit (then rerender)</li>
+    <li><strong>Ctrl+Z</strong> — undo last saved project edit (shared with agents)</li>
+    <li><strong>Ctrl+Y / Ctrl+Shift+Z</strong> — redo the last undone project edit</li>
     <li><strong>?</strong> — this help</li></ul>
     <p class="hint">Shortcuts pause while you type in a field.</p>`);
 }
-async function undoCaption() {
-  const previous = state.captionUndo.pop();
-  if (!previous) { notice('No caption edit to undo.'); return; }
-  await editRequest({segments:JSON.parse(previous)},'Caption edit undone. Rerender before approval.');
-}
 document.addEventListener('keydown', async event => {
   const typing = event.target.matches?.('input, textarea, select, [contenteditable]');
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !typing) {
-    event.preventDefault(); try { await undoCaption(); } catch(error) { notifyError(error); } return;
+  const modifier = event.ctrlKey || event.metaKey;
+  if (modifier && !typing && event.key.toLowerCase() === 'z') {
+    event.preventDefault();
+    try {
+      if (event.shiftKey) await restoreProjectHistory('redo');
+      else await restoreProjectHistory('undo');
+    } catch(error) { notifyError(error); }
+    return;
   }
-  if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (modifier && !typing && event.key.toLowerCase() === 'y') {
+    event.preventDefault();
+    try { await restoreProjectHistory('redo'); } catch(error) { notifyError(error); }
+    return;
+  }
+  if (typing || modifier || event.altKey) return;
   try {
     if (event.key === '?') shortcutsDialog();
     else if (event.key === ' ' && $('#video')) { event.preventDefault(); const v = $('#video'); v.paused ? v.play() : v.pause(); }

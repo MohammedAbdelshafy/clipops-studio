@@ -165,6 +165,26 @@ class MCPBridgeTests(unittest.TestCase):
         rank.assert_called_once()
         self.assertEqual(self.engine.project, before)
 
+
+    def test_preview_candidate_edit_is_read_only_and_source_bounded(self):
+        before = copy.deepcopy(self.engine.project)
+        result = self.server.call_tool("preview_candidate_edit", {
+            "project_id": PROJECT_ID, "candidate_id": "c01",
+            "instruction": "start 00:02; end 00:08; title: Reviewed preview",
+        })
+        self.assertTrue(result["proposal_only"])
+        self.assertFalse(result["proposal"]["applied"])
+        self.assertEqual(result["proposal"]["proposed_updates"]["start"], 2.0)
+        self.assertEqual(result["proposal"]["proposed_updates"]["end"], 8.0)
+        self.assertEqual(self.engine.project, before)
+        self.assertIsNone(self.engine.last_updates)
+        for instruction in ("publish now", "start 99", "remove 2 to 90"):
+            with self.subTest(instruction=instruction), self.assertRaises(ValueError):
+                self.server.call_tool("preview_candidate_edit", {
+                    "project_id": PROJECT_ID, "candidate_id": "c01",
+                    "instruction": instruction,
+                })
+
     def test_candidate_edit_requires_confirm_and_current_timing(self):
         args = {
             "project_id": PROJECT_ID, "candidate_id": "c01",
@@ -230,6 +250,52 @@ class MCPBridgeTests(unittest.TestCase):
                     "confirm": True,
                 })
 
+
+    def test_edit_history_is_read_only_redacted_and_has_output_schema(self):
+        expected = {
+            "project_id": PROJECT_ID, "revision": "a" * 64,
+            "undo_count": 2, "redo_count": 0,
+            "latest_undo": {"revision": "c" * 32, "at": "2026-12-29T12:00:00Z",
+                            "candidate": "c01", "fields": ["title"]},
+            "maximum_depth": 50, "storage": "private_compressed_local_project",
+            "media_included": False, "maximum_history_bytes": 268435456,
+        }
+        with patch.object(mcp.clipops_history, "summary", return_value=expected) as summary:
+            result = self.server.call_tool("get_edit_history", {"project_id": PROJECT_ID})
+        summary.assert_called_once_with(Path(self.temp.name), PROJECT_ID)
+        self.assertEqual(result["undo_count"], 2)
+        self.assertFalse(result["media_included"])
+        self.assertNotIn("state", json.dumps(result))
+        definition = next(row for row in mcp.TOOL_DEFINITIONS if row["name"] == "get_edit_history")
+        self.assertEqual(definition["outputSchema"]["type"], "object")
+        self.assertTrue(definition["annotations"]["readOnlyHint"])
+
+    def test_restore_edit_history_requires_confirmation_and_revision(self):
+        with self.assertRaisesRegex(ValueError, "confirm=true"):
+            self.server.call_tool("restore_edit_history", {
+                "project_id": PROJECT_ID, "direction": "undo",
+                "expected_revision": "a" * 64, "confirm": False,
+            })
+        result = {
+            "project": copy.deepcopy(PROJECT), "direction": "undo",
+            "undo_count": 1, "redo_count": 1, "revision": "b" * 64,
+            "invalidated_render_count": 1, "note": "Renders and approvals reset."
+        }
+        with patch.object(mcp.clipops_history, "restore", return_value=result) as restore, \
+             patch.object(mcp.studio_tools, "schedule_project_autosave") as autosave:
+            applied = self.server.call_tool("restore_edit_history", {
+                "project_id": PROJECT_ID, "direction": "undo",
+                "expected_revision": "a" * 64, "confirm": True,
+            })
+        restore.assert_called_once_with(
+            Path(self.temp.name), PROJECT_ID, "undo", expected_revision="a" * 64)
+        autosave.assert_called_once()
+        self.assertNotIn("project", applied)
+        self.assertEqual(applied["revision"], "b" * 64)
+        definition = next(row for row in mcp.TOOL_DEFINITIONS if row["name"] == "restore_edit_history")
+        self.assertTrue(definition["annotations"]["destructiveHint"])
+        self.assertFalse(definition["annotations"]["idempotentHint"])
+
     def test_project_copy_holds_the_project_worker_lock(self):
         def assert_locked(root, engine, project_id):
             self.assertTrue(engine.lock_held)
@@ -258,7 +324,10 @@ class MCPBridgeTests(unittest.TestCase):
         names = {tool["name"] for tool in listed["result"]["tools"]}
         self.assertIn("get_timeline", names)
         self.assertIn("apply_candidate_edit", names)
+        self.assertIn("preview_candidate_edit", names)
         self.assertIn("create_project_version", names)
+        self.assertIn("get_edit_history", names)
+        self.assertIn("restore_edit_history", names)
 
     def test_tool_call_returns_structured_content_and_notifications_are_silent(self):
         response = mcp.handle_message(self.server, {

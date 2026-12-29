@@ -47,6 +47,14 @@ def main():
         with patch.object(pilot.pilot_intelligence,'rank_candidates',return_value=[candidate]):
             pilot.process_project(root, job, render_count=0)
         pilot.edit_project(root, job, candidate_id='c01', punch_ins=[{'start':4.0,'end':5.0,'scale':1.08}])
+        # The punch-in is part of the fixture baseline, not a user action in
+        # this browser session. Clear only its setup-time history entry.
+        project_dir = pilot.project_dir(root, job)
+        baseline = pilot.load_json(project_dir / pilot.PROJECT_FILE)
+        baseline.pop('history', None)
+        pilot.save_json(project_dir / pilot.PROJECT_FILE, baseline)
+        import shutil
+        shutil.rmtree(project_dir / '.clipops-history', ignore_errors=True)
         with DeskServer(0, root, pilot) as server, sync_playwright() as playwright:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -66,7 +74,7 @@ def main():
                 expect(page.get_by_role('heading',name='Selection timeline')).to_be_visible()
                 tracks = page.get_by_role('img',name='Video and audio selection with 0 removed intervals, 3 caption cues and 1 punch-in')
                 expect(tracks).to_be_visible()
-                expect(page.get_by_role('button',name='Undo timing')).to_be_disabled()
+                expect(page.get_by_role('button',name='Undo last edit')).to_be_disabled()
                 seek_preview(page,2.2)
                 page.get_by_role('button',name='Mark start').click()
                 seek_preview(page,2.6)
@@ -75,11 +83,11 @@ def main():
                 expect(page.get_by_role('status').last).to_contain_text('Reviewed interval removed')
                 assert selection(root,job)['remove_ranges'] == [[2.2,2.6]]
                 expect(page.locator('.timeline-cut')).to_have_count(1)
-                page.get_by_role('button',name='Undo timing').click()
+                page.get_by_role('button',name='Undo last edit').click()
                 expect(page.get_by_role('status').last).to_contain_text('Undid timing')
                 assert selection(root,job)['remove_ranges'] == []
                 assert len(selection(root,job)['punch_ins']) == 1
-                page.get_by_role('button',name='Redo timing').click()
+                page.get_by_role('button',name='Redo edit').click()
                 expect(page.get_by_role('status').last).to_contain_text('Redid timing')
                 assert selection(root,job)['remove_ranges'] == [[2.2,2.6]]
                 form = page.locator('#timeline-cut-form')
@@ -94,26 +102,34 @@ def main():
                 expect(page.get_by_role('status').last).to_have_text('Clip edits saved.')
                 assert selection(root,job)['remove_ranges'] == []
                 assert selection(root,job)['punch_ins'] == []
-                page.get_by_role('button',name='Undo timing').click()
+                page.get_by_role('button',name='Undo last edit').click()
                 expect(page.get_by_role('status').last).to_contain_text('Undid timing')
                 restored = selection(root,job)
                 assert restored['start'] == 0 and restored['remove_ranges'] == [[2.2,2.6]]
                 assert restored['punch_ins'] == [{'start':4.0,'end':5.0,'scale':1.08}]
                 # Simulate a second local editor changing the authoritative selection.
                 pilot.edit_project(root,job,candidate_id='c01',start=1.0)
-                page.get_by_role('button',name='Redo timing').click()
-                expect(page.get_by_role('status').last).to_contain_text('changed elsewhere')
+                page.get_by_role('button',name='Redo edit').click()
+                expect(page.get_by_role('status').last).to_contain_text('changed since history inspection')
                 assert selection(root,job)['start'] == 1.0
                 expect(page.locator('#details-form [name="start"]')).to_have_value('1')
-                expect(page.get_by_role('button',name='Undo timing')).to_be_disabled()
+                expect(page.get_by_role('button',name='Redo edit')).to_be_disabled()
                 page.set_viewport_size({'width':390,'height':844})
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                overflow = page.evaluate("""() => ({width:document.documentElement.scrollWidth, viewport:innerWidth,
+                  items:[...document.querySelectorAll('body *')].map(e=>({tag:e.tagName,id:e.id,cls:String(e.className).slice(0,100),
+                    left:Math.round(e.getBoundingClientRect().left),right:Math.round(e.getBoundingClientRect().right),
+                    width:Math.round(e.getBoundingClientRect().width),scroll:e.scrollWidth,client:e.clientWidth}))
+                    .filter(x=>x.right>innerWidth+1 || x.left < -1 || x.scroll>x.client+2)
+                    .sort((a,b)=>b.right-a.right).slice(0,30)})""")
+                if overflow["width"] > overflow["viewport"]:
+                    print("MOBILE_OVERFLOW", json.dumps(overflow, ensure_ascii=False))
+                assert overflow["width"] <= overflow["viewport"]
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True,exist_ok=True)
                     page.locator('#timeline-editor').screenshot(path=str(args.screenshots/'timeline-mobile.png'))
                 page.reload()
                 expect(page.locator('#details-form [name="start"]')).to_have_value('1')
-                expect(page.get_by_role('button',name='Undo timing')).to_be_disabled()
+                expect(page.get_by_role('button',name='Redo edit')).to_be_disabled()
                 assert not errors, errors
                 print('Timeline marking, ripple removal, undo/redo, invalid range, stale state and mobile reload passed')
             finally:
