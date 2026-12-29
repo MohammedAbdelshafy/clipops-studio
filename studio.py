@@ -15,14 +15,17 @@ import shutil
 import socket
 import tempfile
 import threading
-from urllib.parse import urlsplit
+import time
+from urllib.parse import parse_qs, urlsplit
 
 from studio_uploads import UploadStore, UploadError, TUS, EMPTY_RECEIPT, expires, checksum
 from free_fallbacks import free_routes
 import clipops_creative_review as creative_review
+import clipops_skill_checks
 import clipops_scene_review
+import pilot_caption_review
 import studio_delivery
-from studio_preview import cloud_shell_origin, tailnet_origin, tailnet_login
+from studio_preview import cloud_shell_origin, tailnet_origin, tailnet_login, devtunnel_origin
 
 ASSETS = Path(__file__).resolve().parent / 'studio'
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
@@ -53,6 +56,12 @@ def project_view(project, detail):
     result['source'] = {k: src[k] for k in ('name', 'duration', 'dimensions') if k in src}
     if detail:
         result['segments'] = project.get('segments', [])
+        # Unknown-confidence cues require an explicit individual review. The
+        # server computes these keys from the stored transcript and evidence;
+        # clients cannot grant review by sending a boolean on an edited cue.
+        result['caption_review_pending'] = (pilot_caption_review.pending(
+            result['segments'], [(0, src['duration'])], project.get('caption_reviews', []),
+            (project.get('transcription') or {}).get('method')) if result['segments'] else [])
         clips = []
         for source in project.get('candidates', []):
             clip = {k: source[k] for k in CLIP_FIELDS if k in source}
@@ -60,7 +69,8 @@ def project_view(project, detail):
             clip['qc'] = {k: quality[k] for k in ('passed', 'checks', 'manual_review', 'dimensions') if k in quality} or None
             rendering = source.get('render') or {}
             clip['render'] = {k: rendering[k] for k in ('duration', 'framing', 'framing_reason', 'dimensions',
-                                                        'upscaled', 'encoder', 'retained_source_ranges') if k in rendering}
+                                                        'upscaled', 'encoder', 'encoder_requested',
+                                                        'encoder_probes', 'retained_source_ranges', 'warnings') if k in rendering}
             clips.append(clip)
         result['candidates'] = clips
     return result
@@ -69,7 +79,7 @@ def project_view(project, detail):
 class DeskServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, root, engine, model=None, source_dir=None, cloud_shell=False, web_host=None, tailnet_host=None, tailnet_user=None):
+    def __init__(self, port, root, engine, model=None, source_dir=None, cloud_shell=False, web_host=None, tailnet_host=None, tailnet_user=None, devtunnel_url=None):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.engine = engine
@@ -90,16 +100,22 @@ class DeskServer(ThreadingHTTPServer):
         super().__init__(('127.0.0.1', port), DeskHandler)
         self.hosts = {f'127.0.0.1:{self.server_port}', f'localhost:{self.server_port}'}
         try:
-            if cloud_shell and (tailnet_host or tailnet_user):
-                raise ValueError('Choose Cloud Shell OR Tailscale Serve, not both')
+            if sum((bool(cloud_shell), bool(tailnet_host or tailnet_user), bool(devtunnel_url))) > 1:
+                raise ValueError('Choose exactly one private preview mode')
             if bool(tailnet_host) != bool(tailnet_user):
                 raise ValueError('Tailscale private mode requires both host and owner login')
             self.tailnet_user = tailnet_login(tailnet_user) if tailnet_host else None
+            self.dev_tunnel = bool(devtunnel_url)
             self.preview_origin = (cloud_shell_origin(self.server_port, web_host if web_host is not None else os.environ.get('WEB_HOST', ''))
-                                   if cloud_shell else tailnet_origin(tailnet_host) if tailnet_host else None)
+                                   if cloud_shell else tailnet_origin(tailnet_host) if tailnet_host else
+                                   devtunnel_origin(devtunnel_url) if self.dev_tunnel else None)
         except ValueError:
             self.server_close()
             raise
+        self.dev_pair_code = secrets.token_urlsafe(24) if self.dev_tunnel else None
+        self.dev_pair_deadline = time.monotonic() + 1200 if self.dev_tunnel else 0
+        self.dev_pair_attempts = 0
+        self.dev_pair_lock = threading.Lock()
         self.preview_host = urlsplit(self.preview_origin).netloc if self.preview_origin else None
         if self.preview_host:
             self.hosts.add(self.preview_host)
@@ -182,10 +198,63 @@ class DeskHandler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
+    def _devtunnel_has_session(self):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get('Cookie', ''))
+        except CookieError:
+            return False
+        token = cookie.get(self.server.cookie_name)
+        return bool(token and secrets.compare_digest(token.value, self.server.session))
+
+    def _devtunnel_pair(self):
+        """One-use pairing; Microsoft account gate alone is not sufficient.
+
+        Requires private Dev Tunnel, exact Origin, 32-char random code and
+        an eight-attempt limit. No credentials or pairing codes in responses.
+        """
+        server = self.server
+        hosts = self.headers.get_all('Host', [])
+        if not server.dev_tunnel or self.command != 'POST':
+            raise RequestError(404, 'This pairing route is unavailable.')
+        if len(hosts) != 1 or hosts[0] not in server.hosts:
+            raise RequestError(403, 'Unknown Studio host.')
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+            raise RequestError(403, 'Pairing must originate from Studio.')
+        origin = self.headers.get('Origin')
+        if origin != server.preview_origin:
+            raise RequestError(403, 'Pair only on the exact private Studio HTTPS origin.')
+        if self.headers.get_content_type() != 'application/x-www-form-urlencoded':
+            raise RequestError(415, 'Use the local pairing form.')
+        raw = self.rfile.read(self._length(128)).decode('ascii', 'replace')
+        fields = parse_qs(raw, keep_blank_values=True, strict_parsing=True)
+        if sorted(fields) != ['code'] or len(fields['code']) != 1:
+            raise RequestError(400, 'Provide one pairing code.')
+        code = fields['code'][0]
+        if not isinstance(code, str) or len(code) != 32:
+            raise RequestError(400, 'Invalid pairing code format.')
+        with server.dev_pair_lock:
+            if (server.dev_pair_code is None or time.monotonic() > server.dev_pair_deadline
+                    or server.dev_pair_attempts >= 8):
+                raise RequestError(429, 'Pairing unavailable. Restart ClipOps to generate a new code.')
+            if not secrets.compare_digest(code, server.dev_pair_code):
+                server.dev_pair_attempts += 1
+                raise RequestError(403, 'Pairing code incorrect.')
+            server.dev_pair_code = None
+        self._headers(303, 'text/plain', 0, [
+            ('Location', '/'),
+            ('Set-Cookie', f'{server.cookie_name}={server.session}; HttpOnly; Secure; SameSite=Strict; Path=/')
+        ])
+
     def _validate_request(self, path):
         hosts = self.headers.get_all('Host', [])
         if len(hosts) != 1 or hosts[0] not in self.server.hosts:
             raise RequestError(403, 'Use the local Studio address shown at startup.')
+        if self.server.dev_tunnel and not self._devtunnel_has_session():
+            if path == '/' and self.command in ('GET', 'HEAD'):
+                return
+            raise RequestError(403, 'Pair this private Dev Tunnel with the code shown on your laptop.')
+
         if self.server.tailnet_user:
             # Tailscale Serve removes spoofed identity headers before forwarding.
             # Gate even static GET / so a shared tailnet URL cannot grant a cookie.
@@ -236,10 +305,16 @@ class DeskHandler(BaseHTTPRequestHandler):
         return value
 
     def _get(self, path):
+        if path == '/' and self.server.dev_tunnel and not self._devtunnel_has_session():
+            page = ("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pair ClipOps Studio</title><style>body{font:16px system-ui;background:#0c1520;color:#edf8fa;max-width:32rem;margin:10vh auto;padding:2rem}input,button{font:inherit;padding:.8rem;width:100%;box-sizing:border-box;margin:.7rem 0}button{background:#b8f76f;border:0;border-radius:.7rem}input{background:#172739;color:white;border:1px solid #496078}</style></head><body><h1>ClipOps Studio · Private Pairing</h1><p>Sign in to your Microsoft or GitHub Dev Tunnel first. Enter the one-time code printed in your ClipOps laptop terminal. Never share it.</p><form action="/api/devtunnel/pair" method="post"><label for="code">One-time pairing code</label><input id="code" name="code" type="password" required minlength="32" maxlength="32" autocomplete="one-time-code"><button type="submit">Connect this browser</button></form></body></html>""").encode('utf-8')
+            self._headers(200, 'text/html; charset=utf-8', len(page))
+            if self.command != 'HEAD':
+                self.wfile.write(page)
+            return
         if path in STATIC:
             filename, mime = STATIC[path]
             content = (ASSETS / filename).read_bytes()
-            extra = [('Set-Cookie', f'{self.server.cookie_name}={self.server.session}; HttpOnly; SameSite=Strict; Path=/' + ('; Secure' if self.server.preview_origin else ''))] if path == '/' else []
+            extra = [('Set-Cookie', f'{self.server.cookie_name}={self.server.session}; HttpOnly; SameSite=Strict; Path=/' + ('; Secure' if self.server.preview_origin else ''))] if path == '/' and not self.server.dev_tunnel else []
             self._headers(200, mime, len(content), extra)
             if self.command != 'HEAD':
                 self.wfile.write(content)
@@ -279,7 +354,10 @@ class DeskHandler(BaseHTTPRequestHandler):
             if clip is None:
                 raise RequestError(404, 'Candidate not found.')
             rows = creative_review.clean_segments(project.get('segments', []))
-            self._json(creative_review.review_candidate(rows, clip))
+            creative_pack = creative_review.review_candidate(rows, clip)
+            creative_pack['editorial_skill_review'] = clipops_skill_checks.review_skill_checks(
+                rows, creative_pack, project.get('source', {}).get('duration'))
+            self._json(creative_pack)
         elif match := re.fullmatch(rf'/api/projects/({ID})/approved-delivery.zip', path):
             if self.command != 'GET':
                 raise RequestError(405, 'Approved ZIP downloads require GET.')
@@ -301,28 +379,30 @@ class DeskHandler(BaseHTTPRequestHandler):
             raise RequestError(404, 'Route not found.')
 
     def _file(self, path, kind, clip_id):
-        size = path.stat().st_size
-        start, end = 0, size - 1
-        extra = [('Accept-Ranges', 'bytes')]
-        status = 200
-        if byte_range := self.headers.get('Range'):
-            match = re.fullmatch(r'bytes=(\d{0,16})-(\d{0,16})', byte_range)
-            if match and any(match.groups()):
-                first, last = match.groups()
-                start = int(first) if first else max(0, size - int(last))
-                end = min(int(last), size - 1) if first and last else size - 1
-            if not match or not any(match.groups()) or start > end or start >= size:
-                self._headers(416, 'text/plain', 0, [('Content-Range', f'bytes */{size}')])
-                return
-            status = 206
-            extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
-        if kind in ('export', 'srt', 'vtt', 'bundle'):
-            extra.append(('Content-Disposition', f'attachment; filename="{clip_id}{path.suffix.lower()}"'))
-        media_type = 'application/zip' if kind == 'bundle' else MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')
-        self._headers(status, media_type, max(0, end - start + 1), extra)
-        if self.command == 'HEAD':
-            return
+        # Open before sending success headers so a concurrent project deletion
+        # produces an ordinary error response rather than a truncated 200/206.
         with path.open('rb') as media:
+            size = os.fstat(media.fileno()).st_size
+            start, end = 0, size - 1
+            extra = [('Accept-Ranges', 'bytes')]
+            status = 200
+            if byte_range := self.headers.get('Range'):
+                match = re.fullmatch(r'bytes=(\d{0,16})-(\d{0,16})', byte_range)
+                if match and any(match.groups()):
+                    first, last = match.groups()
+                    start = int(first) if first else max(0, size - int(last))
+                    end = min(int(last), size - 1) if first and last else size - 1
+                if not match or not any(match.groups()) or start > end or start >= size:
+                    self._headers(416, 'text/plain', 0, [('Content-Range', f'bytes */{size}')])
+                    return
+                status = 206
+                extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
+            if kind in ('export', 'srt', 'vtt', 'bundle'):
+                extra.append(('Content-Disposition', f'attachment; filename="{clip_id}{path.suffix.lower()}"'))
+            media_type = 'application/zip' if kind == 'bundle' else MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')
+            self._headers(status, media_type, max(0, end - start + 1), extra)
+            if self.command == 'HEAD':
+                return
             media.seek(start)
             remaining = end - start + 1
             while remaining > 0:
@@ -349,7 +429,12 @@ class DeskHandler(BaseHTTPRequestHandler):
         if media_type not in compatible:
             raise RequestError(415, 'The selected file type does not match its video extension.')
         transcript = meta.get('transcript')
-        if transcript is None and self.server.model is None:
+        visual_only = meta.get('visual_only', False)
+        if type(visual_only) is not bool:
+            raise RequestError(400, 'Visual-only analysis must be true or false.')
+        if visual_only and transcript is not None:
+            raise RequestError(400, 'Choose either a transcript or visual-only analysis.')
+        if transcript is None and self.server.model is None and not visual_only:
             raise RequestError(400, 'Choose a timestamped transcript or start Studio with --model.')
         if transcript is not None and not isinstance(transcript, (dict, list)):
             raise RequestError(400, 'Choose a timestamped JSON transcript.')
@@ -359,7 +444,7 @@ class DeskHandler(BaseHTTPRequestHandler):
         name = meta.get('name') or Path(filename).stem
         if not isinstance(name, str) or not name.strip() or len(name) > 140:
             raise RequestError(400, 'Enter a project name of at most 140 characters.')
-        return {'filename': filename, 'name': name.strip(), 'transcript': transcript,
+        return {'filename': filename, 'name': name.strip(), 'transcript': transcript, 'visual_only': visual_only,
                 'render_count': count, 'style': meta.get('style', 'podcast'),
                 'platform': meta.get('platform', 'shorts')}
 
@@ -369,7 +454,8 @@ class DeskHandler(BaseHTTPRequestHandler):
             from pilot import save_json
             transcript = work / 'timed-transcript.json'
             save_json(transcript, spec['transcript'])
-        return self.server.engine.create_project(media, self.server.root, transcript=transcript, model=self.server.model,
+        return self.server.engine.create_project(media, self.server.root, transcript=transcript,
+                model=None if spec.get('visual_only') else self.server.model, visual_only=spec.get('visual_only', False),
                 rights=True, name=spec['name'], render_count=spec['render_count'],
                 style=spec['style'], platform=spec['platform'], **options)
 
@@ -484,7 +570,8 @@ class DeskHandler(BaseHTTPRequestHandler):
                 if meta.get('transcript') is not None:
                     transcript = tmp / 'timed-transcript.json'
                     transcript.write_text(json.dumps(meta['transcript'], ensure_ascii=False), encoding='utf-8')
-                project_id = self.server.engine.create_project(source, self.server.root, transcript=transcript, model=self.server.model,
+                project_id = self.server.engine.create_project(source, self.server.root, transcript=transcript,
+                    model=None if meta['visual_only'] else self.server.model, visual_only=meta['visual_only'],
                     rights=True, name=meta['name'], render_count=count, style=meta.get('style', 'podcast'), platform=meta.get('platform', 'shorts'))
             try:
                 self.server.queue_job(project_id, count)
@@ -503,7 +590,7 @@ class DeskHandler(BaseHTTPRequestHandler):
         if path == '/api/import':
             self._upload()
             return
-        match = re.fullmatch(rf'/api/projects/({ID})/(edit|review|render|proxy|purge|propose|search-moments)', path)
+        match = re.fullmatch(rf'/api/projects/({ID})/(edit|review|review-caption|render|proxy|purge|propose|search-moments)', path)
         if not match:
             raise RequestError(404, 'Route not found.')
         project_id, action = match.groups()
@@ -529,7 +616,7 @@ class DeskHandler(BaseHTTPRequestHandler):
             if action == 'edit':
                 allowed = {'segments', 'style', 'platform', 'brand', 'resolution', 'framing', 'candidate_id', 'title',
                            'editor', 'start', 'end', 'description', 'cta', 'remove_ranges', 'cleanup', 'push_in',
-                           'speaker_positions', 'audience', 'punch_ins'}
+                           'speaker_positions', 'audience', 'punch_ins', 'encoder', 'expected_timing'}
                 if not data or set(data) - allowed:
                     raise RequestError(400, 'Unknown or missing editable field.')
                 engine.edit_project(root, project_id, **data)
@@ -537,6 +624,12 @@ class DeskHandler(BaseHTTPRequestHandler):
                 if data.get('decision') not in ('assigned', 'approved', 'rejected') or not re.fullmatch(CLIP, str(data.get('clip_id', ''))):
                     raise RequestError(400, 'Choose a candidate and a valid review decision.')
                 engine.review_clip(root, project_id, data['clip_id'], data['decision'], data.get('editor', ''), rights=data.get('rights') is True)
+            elif action == 'review-caption':
+                if (set(data) != {'index', 'cue_key', 'reviewer'} or type(data['index']) is not int
+                        or not isinstance(data['cue_key'], str) or not re.fullmatch(r'[0-9a-f]{64}', data['cue_key'])
+                        or not isinstance(data['reviewer'], str)):
+                    raise RequestError(400, 'Review one current caption with a named reviewer.')
+                engine.review_caption(root, project_id, data['index'], data['cue_key'], data['reviewer'])
             elif action == 'render':
                 project = engine.get_project(root, project_id)
                 count, ids = data.get('render_count', 5), data.get('clip_ids')
@@ -563,6 +656,9 @@ class DeskHandler(BaseHTTPRequestHandler):
     def _handle(self):
         try:
             path = urlsplit(self.path).path
+            if path == '/api/devtunnel/pair' and self.server.dev_tunnel:
+                self._devtunnel_pair()
+                return
             self._validate_request(path)
             if path == '/api/uploads' or path.startswith('/api/uploads/'):
                 self._upload_route(path)
@@ -572,7 +668,9 @@ class DeskHandler(BaseHTTPRequestHandler):
                 raise RequestError(405, 'This route does not support the request method.')
             else:
                 self._get(path)
-        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+        except (ConnectionError, socket.timeout):
+            # A client aborting a ranged media GET (WinError 10053) is not a server
+            # fault; close quietly instead of reporting a storage outage.
             self.close_connection = True
         except (RequestError, UploadError) as exc:
             self._json({'error': str(exc)}, exc.status)
@@ -602,16 +700,22 @@ def main():
     parser.add_argument('--cloud-shell', action='store_true', help='Allow exact account-gated Google Cloud Shell HTTPS preview')
     parser.add_argument('--tailnet-host', help='Tailscale Serve private hostname: device.tailnet.ts.net')
     parser.add_argument('--tailnet-user', help='Tailscale owner login forwarded by Serve')
+    parser.add_argument('--devtunnel-url', help='Microsoft Dev Tunnels private HTTPS host URL (no anonymous access)')
     args = parser.parse_args()
     import pilot
     os.umask(0o077)
     with DeskServer(args.port, args.root, pilot, model=args.model, source_dir=args.source_dir, cloud_shell=args.cloud_shell,
-                    tailnet_host=args.tailnet_host, tailnet_user=args.tailnet_user) as server:
+                    tailnet_host=args.tailnet_host, tailnet_user=args.tailnet_user,
+                    devtunnel_url=args.devtunnel_url) as server:
         print(f'ClipOps Studio is ready at http://127.0.0.1:{server.server_port}', flush=True)
         if server.preview_origin:
             print(f'Private Studio HTTPS URL: {server.preview_origin}', flush=True)
             if server.tailnet_user:
                 print('Require Tailscale Serve owner identity; never use public Funnel.', flush=True)
+            if server.dev_tunnel:
+                print('Microsoft/GitHub SIGN-IN REQUIRED (never --allow-anonymous).', flush=True)
+                print(f'ClipOps one-time pairing code (20 min): {server.dev_pair_code}', flush=True)
+                print('Use this code ONLY inside the authorized Dev Tunnel page. Never post it in chat.', flush=True)
         if args.open:
             import webbrowser
             opener = threading.Thread(target=webbrowser.open, args=(f'http://127.0.0.1:{server.server_port}',), daemon=True)

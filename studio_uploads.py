@@ -6,7 +6,7 @@ import binascii
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import format_datetime
-import fcntl
+from clipops_compat import LEASE_FLAGS, NOFOLLOW, exclusive as _exclusive_lock
 import hashlib
 import hmac
 import os
@@ -36,13 +36,13 @@ class UploadError(Exception):
 
 @contextmanager
 def lease(path):
-    fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    fd = os.open(path, LEASE_FLAGS, 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with _exclusive_lock(fd):
+                yield
         except BlockingIOError as exc:
             raise UploadError(409, "This upload is busy. Retry from the saved offset.") from exc
-        yield
     finally:
         os.close(fd)
 
@@ -73,6 +73,15 @@ class UploadStore:
         self.chunk = chunk
         self.ttl = ttl
 
+    def _lease_path(self, key):
+        if not isinstance(key, str) or not ID.fullmatch(key):
+            raise UploadError(404, "Unknown upload.")
+        # The lease must remain outside the directory being renamed/deleted:
+        # Windows cannot rename a directory while one of its files is open.
+        # A fixed set of persistent lock files also avoids unbounded leftovers
+        # and prevents separate lock inodes being created during a race.
+        return self.location / (".lease-" + key[:2])
+
     def path(self, key):
         if not isinstance(key, str) or not ID.fullmatch(key):
             raise UploadError(404, "Unknown upload.")
@@ -88,7 +97,11 @@ class UploadStore:
         return state
 
     def inspect(self, key):
-        return self.state(self.path(key))
+        try:
+            return self.state(self.path(key))
+        except FileNotFoundError:
+            # A cancellation may retire the directory during this read.
+            raise UploadError(404, "Unknown or expired upload.") from None
 
     def _reserved(self):
         remaining = active = 0
@@ -107,13 +120,19 @@ class UploadStore:
                 continue
             if state["expires"] <= time.time():
                 try:
-                    with lease(path / ".lock"):
+                    with lease(self._lease_path(path.name)):
                         # Another worker may have extended the expiry since the scan.
-                        if load_json(path / "upload.json")["expires"] <= time.time():
+                        state = load_json(path / "upload.json")
+                        if state["expires"] <= time.time():
                             shutil.rmtree(path)
-                except (UploadError, FileNotFoundError):
+                            continue
+                except UploadError:
+                    # Treat a busy upload as reserved even if its last visible
+                    # checkpoint looks expired; an active chunk may renew it.
                     pass
-            elif not state.get("done"):
+                except FileNotFoundError:
+                    continue
+            if not state.get("done"):
                 active += 1
                 remaining += state["size"] - state["offset"]
         return remaining, active
@@ -125,34 +144,38 @@ class UploadStore:
             raise UploadError(413, "Choose a video up to 20 GiB.")
         with lease(self.location / ".create"):
             path = self.location / key
-            if path.is_dir():
-                existing = self.inspect(key)
-                if existing["size"] != size or (not existing.get("done") and existing["metadata"] != metadata):
-                    raise UploadError(409, "This ID already belongs to another upload.")
-                return existing
+            with lease(self._lease_path(key)):
+                if path.is_dir():
+                    existing = self.inspect(key)
+                    if existing["size"] != size or (not existing.get("done") and existing["metadata"] != metadata):
+                        raise UploadError(409, "This ID already belongs to another upload.")
+                    return existing
+            # Do not hold the key shard while scanning: another expired upload
+            # can share that shard and must still be collected.
             reserved, active = self._reserved()
             if active >= MAX_SESSIONS:
                 raise UploadError(429, "The workspace has too many unfinished uploads.")
             if size + reserved + RESERVE_BYTES > shutil.disk_usage(self.location).free:
                 raise UploadError(507, "This disk needs space for the video and working files.")
-            with tempfile.TemporaryDirectory(dir=self.location, prefix=".pending-") as pending:
-                stage = Path(pending) / "upload"
-                stage.mkdir(mode=0o700)
-                media = stage / metadata["filename"]
-                fd = os.open(media, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                os.close(fd)
-                state = {"size": size, "offset": 0, "expires": time.time() + self.ttl,
-                         "metadata": metadata, "receipt": EMPTY_RECEIPT}
-                update(stage, state)
-                stage.rename(path)
-                sync_directory(self.location)
+            with lease(self._lease_path(key)):
+                with tempfile.TemporaryDirectory(dir=self.location, prefix=".pending-") as pending:
+                    stage = Path(pending) / "upload"
+                    stage.mkdir(mode=0o700)
+                    media = stage / metadata["filename"]
+                    fd = os.open(media, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    os.close(fd)
+                    state = {"size": size, "offset": 0, "expires": time.time() + self.ttl,
+                             "metadata": metadata, "receipt": EMPTY_RECEIPT}
+                    update(stage, state)
+                    stage.rename(path)
+                    sync_directory(self.location)
             return state
 
     def append(self, key, offset, size, digest, stream):
         if not 0 < size <= self.chunk:
             raise UploadError(413, "Upload one bounded chunk at a time.")
-        path = self.path(key)
-        with lease(path / ".lock"):
+        with lease(self._lease_path(key)):
+            path = self.path(key)
             state = self.state(path)
             saved = state["offset"]
             if offset != saved or state.get("done"):
@@ -162,7 +185,7 @@ class UploadStore:
             media = path / state["metadata"]["filename"]
             if shutil.disk_usage(path).free < size + RESERVE_BYTES:
                 raise UploadError(507, "Disk is full. Free space and resume from the saved offset.")
-            fd = os.open(media, os.O_WRONLY | os.O_NOFOLLOW)
+            fd = os.open(media, os.O_WRONLY | NOFOLLOW)
             with os.fdopen(fd, "wb") as output:
                 if os.fstat(fd).st_size < saved:
                     raise UploadError(409, "The upload data is shorter than its saved checkpoint.")
@@ -194,8 +217,8 @@ class UploadStore:
             return state
 
     def finish(self, key, root, create):
-        path = self.path(key)
-        with lease(path / ".lock"):
+        with lease(self._lease_path(key)):
+            path = self.path(key)
             state = self.state(path)
             if state.get("done"):
                 return key, state.get("render_count", 5)
@@ -218,8 +241,8 @@ class UploadStore:
             return key, metadata["render_count"]
 
     def cancel(self, key):
-        path = self.path(key)
-        with lease(path / ".lock"):
+        with lease(self._lease_path(key)):
+            path = self.path(key)
             if load_json(path / "upload.json").get("done"):
                 raise UploadError(409, "This upload already belongs to an imported project.")
             # Rename before deleting to close the session atomically to new requests.

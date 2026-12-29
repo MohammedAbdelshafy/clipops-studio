@@ -12,7 +12,7 @@ const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, timelineHistory:{}, cutDraft:null};
 let noticeTimer;
 
 function clock(seconds) {
@@ -55,6 +55,9 @@ function openDialog(title, html) {
   if (!$('#dialog').open) $('#dialog').showModal();
 }
 function closeDialog() { $('#dialog').close(); }
+$('#dialog').addEventListener('close', () => {
+  for (const media of $('#dialog').querySelectorAll('video,audio')) media.pause();
+});
 async function showFreeFallbacks() {
   const payload = await api('/api/fallbacks');
   if (!Array.isArray(payload.routes)) throw new Error('Fallback directory unavailable.');
@@ -92,7 +95,7 @@ function setNav() {
 }
 function setClip(project, newId) {
   if (state.project?.id !== project.id) {
-    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null;
+    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null;
   }
   state.project = project;
   const preferred = newId || state.clipId;
@@ -139,10 +142,28 @@ function library() {
 function downloads(clip) {
   return ['export','srt','vtt'].map(type => `<a class="download" href="${mediaUrl(type, clip)}" download>${type === 'export' ? '↓ MP4' : type.toUpperCase()}</a>`).join('');
 }
+function pendingForClip(clip) {
+  const pending = state.project?.caption_review_pending;
+  if (!Array.isArray(pending)) return null;
+  const cuts = (clip.remove_ranges || []).slice().sort((a,b) => a[0] - b[0]);
+  return pending.filter(cue => {
+    let start = Math.max(Number(cue.start), Number(clip.start));
+    const end = Math.min(Number(cue.end), Number(clip.end));
+    if (!(start < end)) return false;
+    for (const [a,b] of cuts) {
+      if (a > start) return true;
+      start = Math.max(start, b);
+      if (start >= end) return false;
+    }
+    return start < end;
+  });
+}
 function exportsPage() {
   const p = state.project;
-  const deliverable = p.candidates.filter(c => c.rendered && c.qc?.passed && c.review === 'approved');
-  return titleBar('Export center', meta([p.name, `${deliverable.length} approved for delivery`])) + `<section class="panel"><div class="panel-head"><h2>Approved clips</h2>${deliverable.length ? `<a class="button dark" href="/api/projects/${p.id}/approved-delivery.zip" download="approved-clips.zip">↓ Download approved batch ZIP</a>` : ''}</div>${deliverable.length ? `<div class="export-list">${deliverable.map(c => `<div class="list-row"><div><strong dir="auto">${escapeText(c.title)}</strong><small>${clock(c.start)}–${clock(c.end)} · ${escapeText(c.editor || '')}</small></div><div class="actions">${downloads(c)}</div></div>`).join('')}</div>` : empty('No approved exports', 'Review a rendered clip and confirm its rights to unlock delivery.', `<a class="button" href="#desk/${p.id}">Open review desk</a>`)}</section>`;
+  const approved = p.candidates.filter(c => c.rendered && c.qc?.passed && c.review === 'approved');
+  const deliverable = approved.filter(c => pendingForClip(c)?.length === 0);
+  const awaiting = approved.length - deliverable.length;
+  return titleBar('Export center', meta([p.name, `${deliverable.length} approved for delivery`])) + `<section class="panel"><div class="panel-head"><h2>Approved clips</h2>${deliverable.length && !awaiting ? `<a class="button dark" href="/api/projects/${p.id}/approved-delivery.zip" download="approved-clips.zip">↓ Download approved batch ZIP</a>` : ''}</div>${awaiting ? `<p class="caption-notice">${awaiting} previously approved clip${awaiting === 1 ? '' : 's'} ${awaiting === 1 ? 'needs' : 'need'} caption review before delivery. <a href="#desk/${p.id}">Open review desk</a></p>` : ''}${deliverable.length ? `<div class="export-list">${deliverable.map(c => `<div class="list-row"><div><strong dir="auto">${escapeText(c.title)}</strong><small>${clock(c.start)}–${clock(c.end)} · ${escapeText(c.editor || '')}</small></div><div class="actions">${downloads(c)}</div></div>`).join('')}</div>` : empty('No approved exports', 'Review a rendered clip and confirm its rights to unlock delivery.', `<a class="button" href="#desk/${p.id}">Open review desk</a>`)}</section>`;
 }
 function projectMeta(p) {
   const src = p.source;
@@ -177,12 +198,71 @@ function desk() {
   const p = state.project;
   const disabled = p.busy;
   const actions = p.candidates.length ? button('batch','Render batch','dark',disabled) : button('resume',p.status === 'failed' || p.status === 'processing' ? 'Resume processing' : 'Analyze source','dark',disabled);
-  return titleBar(p.name, projectMeta(p), actions) + (p.error ? `<div role="alert" class="error-banner">${escapeText(p.error)}</div>` : '') + progress(p) + `<div class="studio-grid">${monitor()}<section class="panel queue"><div class="panel-head"><h2>Candidates <span class="count">${p.candidates.length}</span></h2><select class="compact" id="filter" aria-label="Filter candidates">${options({all:'All decisions', ...reviews}, state.filter)}</select></div><div class="candidate-list" id="candidates">${candidateRows()}</div></section></div><section class="panel inspector"><div class="tabs" role="group" aria-label="Inspector views">${Object.entries(tabNames).map(([k,v]) => `<button data-tab="${k}" aria-pressed="${k === state.tab}">${v}</button>`).join('')}</div><div class="tab-body" id="tab-body"></div></section>`;
+  return titleBar(p.name, projectMeta(p), actions) + (p.error ? `<div role="alert" class="error-banner">${escapeText(p.error)}</div>` : '') + progress(p) + `<div class="studio-grid">${monitor()}<section class="panel queue"><div class="panel-head"><h2>Candidates <span class="count">${p.candidates.length}</span></h2><select class="compact" id="filter" aria-label="Filter candidates">${options({all:'All decisions', ...reviews}, state.filter)}</select></div><div class="candidate-list" id="candidates">${candidateRows()}</div></section></div><section class="panel timeline-panel" id="timeline-editor" aria-label="Selection timeline">${timeline()}</section><section class="panel inspector"><div class="tabs" role="group" aria-label="Inspector views">${Object.entries(tabNames).map(([k,v]) => `<button data-tab="${k}" aria-pressed="${k === state.tab}">${v}</button>`).join('')}</div><div class="tab-body" id="tab-body"></div></section>`;
+}
+function timingSnapshot(clip) {
+  return {start:Number(clip.start), end:Number(clip.end),
+    remove_ranges:(clip.remove_ranges || []).map(pair => pair.map(Number)),
+    punch_ins:(clip.punch_ins || []).map(item => ({start:Number(item.start),end:Number(item.end),scale:Number(item.scale)}))};
+}
+function timingKey(projectId, clipId) { return projectId + ':' + clipId; }
+function timingHistory(projectId, clipId) {
+  const key = timingKey(projectId,clipId);
+  return state.timelineHistory[key] ||= {undo:[],redo:[],expected:null};
+}
+function sameTiming(a,b) { return JSON.stringify(a) === JSON.stringify(b); }
+function timelineRect(clip, start, end, cls, label) {
+  const left = Math.max(Number(clip.start),Number(start));
+  const right = Math.min(Number(clip.end),Number(end));
+  if (!Number.isFinite(left) || !Number.isFinite(right) || left >= right) return '';
+  const span = clip.end - clip.start;
+  const x = 1000 * (left - clip.start) / span, width = 1000 * (right - left) / span;
+  return `<rect x="${x.toFixed(2)}" y="2" width="${width.toFixed(2)}" height="20" class="${cls}"><title>${escapeText(label)}</title></rect>`;
+}
+function timeline() {
+  const c = current(), p = state.project;
+  if (!c) return empty('No selection timeline','Select a candidate to inspect its source timing.');
+  const h = timingHistory(p.id,c.id), draft = state.cutDraft || {};
+  const cues = (p.segments || []).filter(s => s.start < c.end && s.end > c.start);
+  const rendered = Boolean(c.rendered && !state.sourceView);
+  const removals = (c.remove_ranges || []).map(([a,b]) => timelineRect(c,a,b,'timeline-cut',`Removed ${a}–${b} seconds`)).join('');
+  const captions = cues.slice(0,400).map(s => timelineRect(c,s.start,s.end,'timeline-caption',`${s.start}–${s.end}: ${s.text}`)).join('');
+  const zooms = (c.punch_ins || []).map(z => timelineRect(c,z.start,z.end,'timeline-zoom',`${z.scale}× zoom, ${z.start}–${z.end} seconds`)).join('');
+  const lane = (name, contents) => `<div class="timeline-row"><span>${name}</span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="24" rx="3" class="timeline-base"/>${contents}</svg></div>`;
+  return `<div class="timeline-head"><div><h2>Selection timeline</h2><p class="hint">Source seconds · ${Number(c.start).toFixed(3)}–${Number(c.end).toFixed(3)}</p></div><div class="actions">${button('timing-undo','Undo timing','',p.busy || !h.undo.length)}${button('timing-redo','Redo timing','',p.busy || !h.redo.length)}</div></div>
+    <div class="timeline-tracks" role="img" aria-label="Video and audio selection with ${c.remove_ranges?.length || 0} removed intervals, ${cues.length} caption cues and ${c.punch_ins?.length || 0} punch-in${c.punch_ins?.length === 1 ? '' : 's'}">
+      ${lane('Video + audio',`<rect x="0" y="2" width="1000" height="20" class="timeline-media"/>${removals}`)}
+      ${lane('Captions',captions)}${lane('Punch-ins',zooms)}
+    </div>
+    ${cues.length > 400 ? '<p class="hint">The first 400 overlapping caption cues are shown.</p>' : ''}
+    <label class="timeline-seek">Seek within selection <input id="timeline-scrub" type="range" min="${Number(c.start)}" max="${Number(c.end)}" step="0.001" value="${Number(c.start)}" aria-label="Seek within source selection" ${rendered ? 'disabled' : ''}><output id="timeline-position">${Number(c.start).toFixed(3)} s</output></label>
+    ${rendered ? '<p class="hint">Choose View source to seek the original selection.</p>' : ''}
+    <form id="timeline-cut-form" class="timeline-cut-form"><div><strong>Remove reviewed interval</strong><p class="hint">Listen first. Removing a source interval closes the gap in the rendered clip.</p></div>
+      <label>Cut start (s)<input name="start" type="number" step="0.001" min="${Number(c.start)}" max="${Number(c.end)}" required value="${escapeText(draft.start ?? '')}"></label>
+      ${button('cut-mark-start','Mark start')}
+      <label>Cut end (s)<input name="end" type="number" step="0.001" min="${Number(c.start)}" max="${Number(c.end)}" required value="${escapeText(draft.end ?? '')}"></label>
+      ${button('cut-mark-end','Mark end')}
+      <button class="button dark" ${p.busy ? 'disabled' : ''}>Remove interval</button>
+    </form><p class="hint timeline-note">Changing clip boundaries clears reviewed cuts and punch-ins. Timing changes require a new render and approval. Undo and redo cover timing in this browser session only.</p>`;
+}
+function drawTimeline() {
+  const target = $('#timeline-editor');
+  if (target) { target.innerHTML = timeline(); syncTimelinePosition(); }
+}
+function syncTimelinePosition() {
+  const c = current(), video = $('#video'), slider = $('#timeline-scrub'), position = $('#timeline-position');
+  if (!c || !video || !slider || !position) return;
+  const rendered = Boolean(c.rendered && !state.sourceView);
+  const sourceTime = rendered ? mapPlayhead(c,video.currentTime,true) : video.currentTime;
+  if (!Number.isFinite(sourceTime)) return;
+  slider.value = sourceTime;
+  position.textContent = sourceTime.toFixed(3) + ' s';
 }
 function details() {
   const c = current();
   if (!c) return empty('No clip selected','Select a candidate once analysis finishes.');
-  return `<div class="detail-grid"><form id="details-form"><div class="form-grid">${formField('Clip title', `<input name="title" required maxlength="160" value="${escapeText(c.title)}" dir="auto">`, true)}${formField('Start (source seconds)',`<input name="start" type="number" step="0.001" min="0" required value="${Number(c.start)}">`)}${formField('End (source seconds)',`<input name="end" type="number" step="0.001" min="0.01" required value="${Number(c.end)}">`)}${formField('Description',`<textarea name="description" rows="2" dir="auto">${escapeText(c.description)}</textarea>`,true)}${formField('Call to action',`<input name="cta" value="${escapeText(c.cta)}" dir="auto">`,true)}</div><div class="form-footer"><button class="button dark" ${state.project.busy ? 'disabled' : ''}>Save clip edits</button>${button('cut-dialog','Review pause and filler cuts','',state.project.busy)}${button('punch-dialog','Edit punch-ins','',state.project.busy)}${button('render-one','Render this clip','',state.project.busy)}</div></form><aside><h3>Selection rationale</h3><p class="hint">${c.selection_edited ? 'Original selection score' : 'Editorial score'} · ${escapeText(c.score)} points</p>${c.render_error ? `<p class="error-banner">${escapeText(c.render_error)}</p>` : ''}${c.render?.framing_reason ? `<p class="hint">${escapeText(c.render.framing_reason)}</p>` : ''}<ul class="rationale">${(Array.isArray(c.rationale) ? c.rationale : [c.rationale]).filter(Boolean).map(reason => `<li>${escapeText(reason)}</li>`).join('')}</ul>${(state.project.edits || []).some(e => e.candidate === c.id) ? `<details><summary>Selection edit history</summary><ul class="rationale">${state.project.edits.filter(e => e.candidate === c.id).slice(-6).reverse().map(e => `<li>${escapeText(new Date(e.at).toLocaleString())} · ${escapeText(e.fields.map(x => x.replaceAll('_',' ')).join(', '))}</li>`).join('')}</ul></details>` : ''}</aside></div>`;
+  const warnings = (c.render?.warnings || []).map(w => `<p class="caption-notice">${escapeText(w)}</p>`).join('');
+  return `<div class="detail-grid"><form id="details-form"><div class="form-grid">${formField('Clip title', `<input name="title" required maxlength="160" value="${escapeText(c.title)}" dir="auto">`, true)}${formField('Start (source seconds)',`<input name="start" type="number" step="0.001" min="0" required value="${Number(c.start)}">`)}${formField('End (source seconds)',`<input name="end" type="number" step="0.001" min="0.01" required value="${Number(c.end)}">`)}${formField('Description',`<textarea name="description" rows="2" dir="auto">${escapeText(c.description)}</textarea>`,true)}${formField('Call to action',`<input name="cta" value="${escapeText(c.cta)}" dir="auto">`,true)}</div><div class="form-footer"><button class="button dark" ${state.project.busy ? 'disabled' : ''}>Save clip edits</button>${button('cut-dialog','Review pause and filler cuts','',state.project.busy)}${button('punch-dialog','Edit punch-ins','',state.project.busy)}${button('render-one','Render this clip','',state.project.busy)}</div></form><aside><h3>Selection rationale</h3><p class="hint">${c.selection_edited ? 'Original selection score' : 'Editorial score'} · ${escapeText(c.score)} points</p>${c.render_error ? `<p class="error-banner">${escapeText(c.render_error)}</p>` : ''}${warnings}${c.render?.framing_reason ? `<p class="hint">${escapeText(c.render.framing_reason)}</p>` : ''}${c.render?.encoder ? `<p class="hint">Encoder · ${escapeText(c.render.encoder)}${c.render.encoder_requested && c.render.encoder_requested !== c.render.encoder ? ` (requested ${escapeText(c.render.encoder_requested)})` : ''}</p>` : ''}<ul class="rationale">${(Array.isArray(c.rationale) ? c.rationale : [c.rationale]).filter(Boolean).map(reason => `<li>${escapeText(reason)}</li>`).join('')}</ul>${(state.project.edits || []).some(e => e.candidate === c.id) ? `<details><summary>Selection edit history</summary><ul class="rationale">${state.project.edits.filter(e => e.candidate === c.id).slice(-6).reverse().map(e => `<li>${escapeText(new Date(e.at).toLocaleString())} · ${escapeText(e.fields.map(x => x.replaceAll('_',' ')).join(', '))}</li>`).join('')}</ul></details>` : ''}</aside></div>`;
 }
 function transcriptList() {
   const all = state.project.segments;
@@ -192,7 +272,9 @@ function transcriptList() {
   const last = Math.max(0,Math.ceil(hits.length / size) - 1);
   state.page = Math.min(last, state.page);
   const rows = hits.slice(state.page * size, (state.page + 1) * size);
-  return `<p class="hint">${hits.length} ${query ? 'matching' : 'timestamped'} cue${hits.length === 1 ? '' : 's'}</p>${rows.map(({segment:s,i}) => `<div class="cue"><button class="link" data-seek="${i}" title="Play source from this cue"><time>${clock(s.start)}</time></button><p dir="auto">${escapeText(s.speaker ? s.speaker + ' · ' : '')}${escapeText(s.text)}</p><button class="link" data-edit-cue="${i}" aria-label="Edit cue at ${clock(s.start)}">Edit</button></div>`).join('')}${!hits.length ? empty('No cues found', query ? 'Try another search term.' : 'Import or transcribe the source to edit timed captions.') : ''}${last > 0 ? `<div class="pages">${button('previous','Previous','',state.page === 0)}<small>Page ${state.page + 1} of ${last + 1}</small>${button('next','Next','',state.page === last)}</div>` : ''}`;
+  const pending = state.project.caption_review_pending;
+  const required = new Set((pending || []).map(item => item.index));
+  return `<p class="hint">${hits.length} ${query ? 'matching' : 'timestamped'} cue${hits.length === 1 ? '' : 's'}. Listen to each flagged cue before marking it reviewed.</p>${rows.map(({segment:s,i}) => `<div class="cue"><button class="link" data-seek="${i}" title="Play source from this cue"><time>${clock(s.start)}</time></button><p dir="auto">${escapeText(s.speaker ? s.speaker + ' · ' : '')}${escapeText(s.text)}</p><div class="cue-actions"><button class="link" data-edit-cue="${i}" aria-label="Edit cue at ${clock(s.start)}">Edit</button>${Array.isArray(pending) ? required.has(i) ? `<button class="link" data-review-cue="${i}" aria-label="Review caption at ${clock(s.start)}" ${state.project.busy ? 'disabled' : ''}>Review</button>` : '<small>Reviewed</small>' : '<small>Review status unavailable</small>'}</div></div>`).join('')}${!hits.length ? empty('No cues found', query ? 'Try another search term.' : 'Import or transcribe the source to edit timed captions.') : ''}${last > 0 ? `<div class="pages">${button('previous','Previous','',state.page === 0)}<small>Page ${state.page + 1} of ${last + 1}</small>${button('next','Next','',state.page === last)}</div>` : ''}`;
 }
 function captions() {
   return `<div class="transcript-tools"><h3>Source transcript</h3><input id="search" class="search" type="search" placeholder="Search transcript" aria-label="Search transcript" value="${escapeText(state.query)}"></div><div id="transcript-list">${transcriptList()}</div>`;
@@ -205,6 +287,7 @@ function creativeReview() {
   const hook = pack?.hook_source;
   const quotes = (pack?.quote_bank || []).map(q => '<li><strong>'+clock(q.start)+'–'+clock(q.end)+'</strong> · <span dir="auto">'+escapeText(q.verbatim)+'</span>'+(q.speaker ? ' <small>('+escapeText(q.speaker)+')</small>' : '')+'</li>').join('');
   const warnings = (pack?.warnings || []).map(w => '<li>'+escapeText(w)+'</li>').join('');
+  const skillChecks = (pack?.editorial_skill_review?.checks || []).map(check => '<li><strong>'+escapeText(check.label)+'</strong> · '+escapeText(String(check.status).replace(/_/g, ' '))+'<p class="hint">'+escapeText(check.detail)+'</p></li>').join('');
   const momentMatches = (state.moments?.matches || []).map((m,i) =>
     '<li><strong>'+clock(m.start)+'–'+clock(m.end)+'</strong> · <span dir="auto">'+escapeText(m.verbatim)+'</span>'
     + '<p class="hint">Matched: '+escapeText(m.matched_terms.join(', '))+' · source token match '+escapeText(m.match_score)+'/100 (not viral score)'+'</p>'
@@ -231,6 +314,7 @@ function creativeReview() {
       + (hook ? '<small class="hint">Source: '+clock(hook.start)+'–'+clock(hook.end)+'. Editorial suggestion only.</small>' : '')
       + '<h3>Verbatim quote bank</h3>'+(quotes ? '<ul class="rationale">'+quotes+'</ul>' : '<p class="hint">No suitable quotes found.</p>')
       + '<h3>Manual editorial checks</h3>'+(warnings ? '<ul class="rationale">'+warnings+'</ul>' : '<p class="hint">Still review story, facts, audio and caption quality.</p>')
+      + (pack.editorial_skill_review ? '<section class="skill-evidence"><h3>Editorial skill checks</h3><p class="hint">Offline structural evidence, not a virality score. Visual quality, rights and final output always require human review.</p><ul class="rationale">'+skillChecks+'</ul></section>' : '')
       + (pack.possible_profanity.length ? '<p class="hint">Review words: '+escapeText(pack.possible_profanity.join(', '))+'</p>' : '')
       + '</section>' : '')
     + '<form id="creative-form"><label class="field wide">Preview an edit instruction'
@@ -246,7 +330,7 @@ function creativeReview() {
 function settings() {
   const p = state.project, brand = p.brand || {};
   const fonts = Object.fromEntries(['DejaVu Sans','DejaVu Serif','Liberation Sans','Noto Sans Arabic'].map(f => [f,f]));
-  return `<form id="settings-form"><div class="form-grid">${formField('Editing style',`<select name="style">${options(styles,p.style)}</select>`)}${formField('Export format',`<select name="platform">${options(platforms,p.platform)}</select>`)}${formField('Canvas resolution',`<select name="resolution">${options({720:'720p',1080:'1080p',2160:'4K · source-supported'},p.resolution || 1080)}</select>`)}${formField('Framing',`<select name="framing">${options({contain:'Keep the full frame',crop:'Center crop',faces:'Face-guided crop',speaker:'Follow labeled speakers',split:'Two-speaker layout'},p.framing || 'contain')}</select>`)}${formField('Caption font',`<select name="font"><option value="">Style default</option>${options(fonts,brand.font)}</select>`)}${formField('Brand accent',`<input name="accent" placeholder="#A4DC66" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.accent)}">`)}${formField('Caption text color',`<input name="text" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.text)}">`)}${formField('Fill color',`<input name="background" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.background)}">`)}${formField('Speaker positions',`<input name="positions" placeholder='{"Host":0.28,"Guest":0.72}' value="${escapeText(Object.keys(p.speaker_positions || {}).length ? JSON.stringify(p.speaker_positions) : '')}"><small class="hint">Use transcript speaker labels and horizontal positions from 0 to 1.</small>`,true)}<label class="check"><input type="checkbox" name="cleanup" ${p.cleanup ? 'checked' : ''}> Reduce background noise</label><label class="check"><input type="checkbox" name="push_in" ${p.push_in ? 'checked' : ''}> Add a gentle push-in</label></div><div class="form-footer"><button class="button dark" ${p.busy ? 'disabled' : ''}>Save render settings</button><small class="hint">Changed settings require a new render and review.</small></div></form><div class="form-footer">${button('purge','Delete local project','danger',p.busy)}</div>`;
+  return `<form id="settings-form"><div class="form-grid">${formField('Editing style',`<select name="style">${options(styles,p.style)}</select>`)}${formField('Export format',`<select name="platform">${options(platforms,p.platform)}</select>`)}${formField('Canvas resolution',`<select name="resolution">${options({720:'720p',1080:'1080p',2160:'4K · source-supported'},p.resolution || 1080)}</select>`)}${formField('Framing',`<select name="framing">${options({contain:'Keep the full frame',crop:'Center crop',faces:'Face-guided crop',speaker:'Follow labeled speakers',split:'Two-speaker layout'},p.framing || 'contain')}</select>`)}${formField('Video encoder',`<select name="encoder">${options({auto:'Auto · CPU',cpu:'CPU · libx264',qsv:'Intel Quick Sync',nvenc:'NVIDIA NVENC'},p.encoder || 'auto')}</select><small class="hint">Explicit hardware choices are compared with a short synthetic CPU encode. Failures fall back to CPU; benchmark representative footage on this computer.</small>`,true)}${formField('Caption font',`<select name="font"><option value="">Style default</option>${options(fonts,brand.font)}</select>`)}${formField('Brand accent',`<input name="accent" placeholder="#A4DC66" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.accent)}">`)}${formField('Caption text color',`<input name="text" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.text)}">`)}${formField('Fill color',`<input name="background" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.background)}">`)}${formField('Speaker positions',`<input name="positions" placeholder='{"Host":0.28,"Guest":0.72}' value="${escapeText(Object.keys(p.speaker_positions || {}).length ? JSON.stringify(p.speaker_positions) : '')}"><small class="hint">Use transcript speaker labels and horizontal positions from 0 to 1.</small>`,true)}<label class="check"><input type="checkbox" name="cleanup" ${p.cleanup ? 'checked' : ''}> Reduce background noise</label><label class="check"><input type="checkbox" name="push_in" ${p.push_in ? 'checked' : ''}> Add a gentle push-in</label></div><div class="form-footer"><button class="button dark" ${p.busy ? 'disabled' : ''}>Save render settings</button><small class="hint">Changed settings require a new render and review.</small></div></form><div class="form-footer">${button('purge','Delete local project','danger',p.busy)}</div>`;
 }
 function review() {
   const c = current();
@@ -254,7 +338,14 @@ function review() {
   const passed = c.qc?.passed === true;
   const checks = c.qc?.checks || {};
   const failed = Array.isArray(checks) ? checks.filter(v => v?.passed === false).map(v => v.name || v.id) : Object.entries(checks).filter(([,v]) => v === false || v?.passed === false).map(([k]) => k);
-  return `<div class="review-block"><div class="inline">${badge(reviews[c.review] || reviews.pending, c.review === 'approved' ? 'good' : c.review === 'rejected' ? 'bad' : '')}${badge(passed ? 'Technical QC passed' : c.qc ? 'Technical QC needs attention' : 'Awaiting render QC', passed ? 'good' : 'warn')}</div>${failed.length ? `<p class="hint">Flagged checks · ${escapeText(failed.join(', '))}</p>` : ''}<p class="hint">Check the story, subject framing, caption accuracy, lip sync and asset permissions before approval.</p><form id="review-form" class="review-block">${formField('Editor',`<input name="editor" maxlength="100" placeholder="Editor name" required value="${escapeText(c.editor)}">`)}<label class="check"><input type="checkbox" name="rights"> I have reviewed this exact render and confirm editorial approval and media rights.</label><div class="actions"><button class="button" name="decision" value="assigned">Assign editor</button><button class="button danger" name="decision" value="rejected">Reject clip</button><button class="button primary" name="decision" value="approved" ${!passed || !c.rendered || state.project.busy ? 'disabled' : ''}>Approve for delivery</button></div></form>${c.review === 'approved' && passed && c.rendered ? `<div class="actions">${downloads(c)}</div>` : ''}</div>`;
+  const pending = pendingForClip(c), needsReview = pending === null || pending.length > 0;
+  const cueList = (pending || []).slice(0,40).map(item => {
+    const cue = state.project.segments[item.index];
+    return `<li><span>${clock(item.start)}–${clock(item.end)}</span> <span dir="auto">${escapeText(cue?.text)}</span><button type="button" class="link" data-review-cue="${item.index}" aria-label="Review caption at ${clock(item.start)}" ${state.project.busy ? 'disabled' : ''}>Review caption</button></li>`;
+  }).join('');
+  const captionStatus = pending === null ? 'Caption review status is unavailable. Refresh before approving.' : pending.length ? `${pending.length} caption${pending.length === 1 ? '' : 's'} in this clip ${pending.length === 1 ? 'needs' : 'need'} individual review.` : 'No captions in this clip need individual review.';
+  const approvalLabel = c.review === 'approved' && needsReview ? 'Approval requires caption review' : reviews[c.review] || reviews.pending;
+  return `<div class="review-block"><div class="inline">${badge(approvalLabel, c.review === 'approved' && !needsReview ? 'good' : c.review === 'rejected' ? 'bad' : 'warn')}${badge(passed ? 'Technical QC passed' : c.qc ? 'Technical QC needs attention' : 'Awaiting render QC', passed ? 'good' : 'warn')}</div>${failed.length ? `<p class="hint">Flagged checks · ${escapeText(failed.join(', '))}</p>` : ''}${(c.render?.warnings || []).map(w => `<p class="caption-notice">${escapeText(w)}</p>`).join('')}<section class="caption-review-list"><h3>Caption review</h3><p class="hint">${escapeText(captionStatus)}</p>${cueList ? `<ul>${cueList}</ul>` : ''}${pending?.length > 40 ? '<p class="hint">Showing the first 40 pending captions.</p>' : ''}</section><p class="hint">Check the story, subject framing, caption accuracy, lip sync and asset permissions before approval.</p><form id="review-form" class="review-block">${formField('Editor',`<input name="editor" maxlength="100" placeholder="Editor name" required value="${escapeText(c.editor)}">`)}<label class="check"><input type="checkbox" name="rights"> I have reviewed this exact render and confirm editorial approval and media rights.</label><div class="actions"><button class="button" name="decision" value="assigned">Assign editor</button><button class="button danger" name="decision" value="rejected">Reject clip</button><button class="button primary" name="decision" value="approved" ${needsReview || !passed || !c.rendered || state.project.busy ? 'disabled' : ''}>Approve for delivery</button></div></form>${c.review === 'approved' && passed && c.rendered && !needsReview ? `<div class="actions">${downloads(c)}</div>` : ''}</div>`;
 }
 function drawTab() {
   const area = $('#tab-body');
@@ -262,6 +353,59 @@ function drawTab() {
   for (const tab of document.querySelectorAll('[data-tab]')) tab.setAttribute('aria-pressed', String(tab.dataset.tab === state.tab));
   area.innerHTML = ({details,captions,creative:creativeReview,settings,review})[state.tab]();
 }
+/* ClipOps 3D depth: UI-only, no media manipulation and no network. */
+const DEPTH_QUERY = '(min-width: 901px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)';
+let depthEnabled = true;
+try { depthEnabled = localStorage.getItem('clipops-depth-motion') !== 'off'; }
+catch { /* Private mode works without persistent settings. */ }
+
+function depthAllowed() {
+  return window.matchMedia(DEPTH_QUERY).matches && !navigator.connection?.saveData;
+}
+function syncDepth() {
+  const active = Boolean(depthEnabled && depthAllowed() && !document.hidden);
+  document.documentElement.classList.toggle('depth-on', active);
+  const toggle = document.querySelector('[data-action="depth"]');
+  if (toggle) {
+    toggle.disabled = !depthAllowed();
+    toggle.setAttribute('aria-pressed', String(active));
+    toggle.setAttribute('aria-label', active ? 'Disable 3D depth motion' : 'Enable 3D depth motion');
+    toggle.title = !depthAllowed()
+      ? '3D depth is disabled for touch, compact screens, data saving, or reduced-motion preferences.'
+      : 'Decorative depth only. Original footage, timing and exports are unchanged.';
+  }
+}
+let depthFrame = null, pendingDepth = null;
+document.addEventListener('pointermove', event => {
+  if (!document.documentElement.classList.contains('depth-on') || !(event.target instanceof Element)) return;
+  const hero = event.target.closest('.library-hero');
+  if (!hero) return;
+  pendingDepth = {hero, x:event.clientX, y:event.clientY};
+  if (depthFrame !== null) return;
+  depthFrame = requestAnimationFrame(() => {
+    depthFrame = null;
+    const point = pendingDepth;
+    if (!point || !point.hero.isConnected) return;
+    const bounds = point.hero.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const x = Math.max(-1, Math.min(1, 2 * (point.x - bounds.left) / bounds.width - 1));
+    const y = Math.max(-1, Math.min(1, 2 * (point.y - bounds.top) / bounds.height - 1));
+    point.hero.style.setProperty('--depth-ry', (x * 7).toFixed(2) + 'deg');
+    point.hero.style.setProperty('--depth-rx', (-y * 4).toFixed(2) + 'deg');
+  });
+}, {passive:true});
+document.addEventListener('pointerout', event => {
+  if (!(event.target instanceof Element)) return;
+  const hero = event.target.closest('.library-hero');
+  if (hero && (!event.relatedTarget || !hero.contains(event.relatedTarget))) {
+    pendingDepth = null;
+    if (depthFrame !== null) cancelAnimationFrame(depthFrame);
+    depthFrame = null;
+    hero.style.removeProperty('--depth-rx');
+    hero.style.removeProperty('--depth-ry');
+  }
+});
+
 function motionAllowed() {
   return !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
     !window.matchMedia('(max-width: 640px)').matches && !navigator.connection?.saveData;
@@ -337,6 +481,7 @@ function bindVideo(requestedTime=null, fullSource=false) {
     if (video.currentTime > end && !video.paused) { video.pause(); video.currentTime = end; }
     $('#elapsed').textContent = clock(video.currentTime - start);
     slider.value = Math.max(0,video.currentTime - start);
+    syncTimelinePosition();
   };
   video.onplay = toggle; video.onpause = toggle; video.onended = toggle;
   play.onclick = () => {
@@ -382,7 +527,9 @@ async function importDialog() {
     ${formField('Project name','<input name="name" maxlength="140" placeholder="Use source filename">',true)}
     ${onDisk}
     ${formField('Source video','<input name="video" type="file" accept=".mp4,.mov,.mkv,.webm"><small class="hint">MP4, MOV, MKV or WebM. Resumable uploads up to 20 GiB.</small>',true)}
-    ${formField('Timestamped transcript',`<input name="transcript" type="file" accept=".json,application/json"><small class="hint">${state.model ? 'Optional. Local speech recognition is available.' : 'New projects need a timed JSON transcript. To resume, select the same video.'}</small>`,true)}
+    ${formField('Timestamped transcript',`<input name="transcript" type="file" accept=".json,application/json"><small class="hint">${state.model ? 'Optional. Local speech recognition is available.' : 'Provide a timed JSON transcript or explicitly choose captionless analysis below.'} When resuming an upload, its original import choices are retained.</small>`,true)}
+    <label class="check wide"><input type="checkbox" name="visual_only"> Analyze without a transcript (captionless)</label>
+    <p class="hint wide">This uses local scene changes and audio pauses; it cannot understand speech or verify hooks or endings. Listen to each suggestion before approving delivery.</p>
     ${formField('Editing style',`<select name="style">${options(styles,'podcast')}</select>`)}
     ${formField('Export format',`<select name="platform">${options(platforms,'shorts')}</select>`)}
     ${formField('Initial renders','<input type="number" min="0" max="30" name="count" value="5" required><small class="hint">Use zero to rank candidates first.</small>',true)}
@@ -448,8 +595,11 @@ function reportUpload(form, bytes, total, text) {
 async function uploadSpec(form, filename, mime) {
   const transcript = form.transcript.files[0];
   if (transcript?.size > 15 * 1024**2) throw new Error('Choose a transcript under 15 MiB.');
+  const visualOnly = form.elements.namedItem('visual_only').checked;
+  if (visualOnly && transcript) throw new Error('Choose a transcript or captionless analysis, not both.');
+  if (!visualOnly && !transcript && !state.model) throw new Error('Choose a timed transcript or select captionless analysis.');
   return {filename, mime, name:form.elements.namedItem('name').value, rights:form.rights.checked,
-    transcript:transcript ? JSON.parse(await transcript.text()) : null, style:form.elements.namedItem('style').value,
+    transcript:transcript ? JSON.parse(await transcript.text()) : null, visual_only:visualOnly, style:form.elements.namedItem('style').value,
     platform:form.platform.value, render_count:Number(form.count.value)};
 }
 
@@ -559,6 +709,23 @@ function cueDialog(index) {
   const s = state.project.segments[index];
   openDialog('Edit caption',`<form id="cue-form" data-index="${index}"><div class="form-grid">${formField('Start (source seconds)',`<input type="number" step="0.001" name="start" required min="0" value="${Number(s.start)}">`)}${formField('End (source seconds)',`<input type="number" step="0.001" name="end" required min="0.001" value="${Number(s.end)}">`)}${formField('Speaker',`<input name="speaker" maxlength="80" dir="auto" value="${escapeText(s.speaker)}">`,true)}${formField('Caption text',`<textarea rows="3" name="text" dir="auto" required>${escapeText(s.text)}</textarea>`,true)}</div><div class="form-footer"><button class="button primary">Save caption</button></div></form>`);
 }
+function captionReviewDialog(index) {
+  const cue = state.project.segments[index];
+  const pending = state.project.caption_review_pending?.find(item => item.index === index);
+  if (!cue || !pending) throw new Error('This caption is no longer awaiting review. Refresh and try again.');
+  openDialog('Review caption', `<form id="caption-review-form" data-index="${index}" data-cue-key="${escapeText(pending.cue_key)}">
+    <p class="hint">Source ${Number(cue.start).toFixed(3)}–${Number(cue.end).toFixed(3)} seconds</p>
+    <p class="caption-review-text" dir="auto">${escapeText(cue.text)}</p>
+    <video id="caption-review-source" controls preload="metadata" src="${mediaUrl('source')}" aria-label="Source video for this caption"></video>
+    <p class="hint">Listen to this source interval. If playback is unavailable, use the source preview before marking it reviewed.</p>
+    ${formField('Reviewer name','<input name="reviewer" maxlength="100" required autocomplete="name">')}
+    <label class="check"><input type="checkbox" name="heard" required> I checked this caption against the source audio.</label>
+    <p class="hint">This records only this caption review. The rendered clip still requires separate editorial and rights approval.</p>
+    <div class="form-footer"><button class="button primary">Mark caption reviewed</button></div></form>`);
+  const video = $('#caption-review-source');
+  video.addEventListener('loadedmetadata', () => { video.currentTime = Number(cue.start); }, {once:true});
+  video.addEventListener('timeupdate', () => { if (video.currentTime >= Number(cue.end)) video.pause(); });
+}
 function punchDialog() {
   const c = current();
   const values = (c.punch_ins || []).map(z => [z.start,z.end,z.scale].join(', ')).join('\n');
@@ -580,8 +747,68 @@ async function cutDialog() {
   const rows = suggestions.map((cut, i) => `<div class="cut-suggestion"><span><b>${cut.start.toFixed(3)} – ${cut.end.toFixed(3)} s</b><br><small>${escapeText(cut.reason)}</small></span><button class="button" type="button" data-cut-append="${i}" data-start="${cut.start}" data-end="${cut.end}">Add interval</button></div>`).join('');
   openDialog('Review cuts', `<form id="cuts-form"><p class="hint">Listen at each interval before applying it. Keep breaths or pauses that carry meaning.</p>${rows || '<p class="hint">No pauses or isolated filler were suggested in this selection.</p>'}${formField('Reviewed source intervals', `<textarea name="cuts" rows="4" placeholder="12.400, 13.200">${escapeText(ranges)}</textarea><small class="hint">Enter one start, end pair per line, in source seconds. A blank list keeps the entire selection.</small>`)}<div class="form-footer"><button class="button primary">Save reviewed cuts</button></div></form>`);
 }
+async function ensureCurrentTiming(projectId, clipId, expected) {
+  const latest = await api(`/api/projects/${projectId}`);
+  const clip = latest.candidates.find(item => item.id === clipId);
+  if (!clip || !sameTiming(timingSnapshot(clip),expected)) {
+    delete state.timelineHistory[timingKey(projectId,clipId)];
+    if (state.project?.id === projectId) { setClip(latest); draw(); }
+    throw new Error('Clip timing changed elsewhere. The latest selection is shown; review it before editing.');
+  }
+  if (state.project?.id !== projectId || state.clipId !== clipId) throw new Error('The selected clip changed. Review it before editing.');
+}
 async function editRequest(data, message) {
-  await api(projectUrl('edit'), data); if ($('#dialog').open) closeDialog(); await refresh(); notice(message);
+  const projectId = state.project.id, clipId = data.candidate_id;
+  const timingEdit = clipId === state.clipId && ['start','end','remove_ranges','punch_ins'].some(key => key in data);
+  const before = timingEdit ? timingSnapshot(current()) : null;
+  if (timingEdit) await ensureCurrentTiming(projectId,clipId,before);
+  await api(`/api/projects/${projectId}/edit`, timingEdit ? {...data,expected_timing:before} : data);
+  if ($('#dialog').open) closeDialog();
+  if (state.project?.id !== projectId) return;
+  await refresh();
+  if (timingEdit && state.project?.id === projectId) {
+    const clip = state.project.candidates.find(item => item.id === clipId);
+    if (clip) {
+      const after = timingSnapshot(clip), history = timingHistory(projectId,clipId);
+      if (!sameTiming(before,after)) {
+        if (history.expected && !sameTiming(history.expected,before)) { history.undo = []; history.redo = []; }
+        history.undo.push(before);
+        if (history.undo.length > 50) history.undo.shift();
+        history.redo = []; history.expected = after;
+        drawTimeline();
+      }
+    }
+  }
+  notice(message);
+}
+async function restoreTiming(direction) {
+  if (state.busy || state.project.busy) return;
+  const projectId = state.project.id, clipId = state.clipId, history = timingHistory(projectId,clipId);
+  const from = direction === 'undo' ? history.undo : history.redo;
+  if (!from.length) return;
+  state.busy = true;
+  try {
+    const before = timingSnapshot(current());
+    if (!sameTiming(history.expected,before)) {
+      delete state.timelineHistory[timingKey(projectId,clipId)]; drawTimeline();
+      throw new Error('Clip timing changed. Earlier timing history was cleared.');
+    }
+    await ensureCurrentTiming(projectId,clipId,before);
+    const target = from[from.length - 1];
+    await api(`/api/projects/${projectId}/edit`,{candidate_id:clipId,...target,expected_timing:before});
+    if (state.project?.id !== projectId) return;
+    await refresh();
+    const clip = state.project?.candidates.find(item => item.id === clipId);
+    if (!clip || !sameTiming(timingSnapshot(clip),target)) {
+      delete state.timelineHistory[timingKey(projectId,clipId)]; drawTimeline();
+      throw new Error('Timing history no longer matches the saved selection.');
+    }
+    from.pop();
+    const to = direction === 'undo' ? history.redo : history.undo;
+    to.push(before); history.expected = timingSnapshot(clip);
+    state.cutDraft = null; drawTimeline();
+    notice(`${direction === 'undo' ? 'Undid' : 'Redid'} timing. Rerender and review before delivery.`);
+  } finally { state.busy = false; }
 }
 async function renderRequest(ids=null) {
   await api(projectUrl('render'), {render_count:ids?.length || 5, clip_ids:ids});
@@ -592,6 +819,13 @@ async function onSubmit(form, submitter) {
   switch (form.id) {
     case 'import-form': return upload(form);
     case 'details-form': return editRequest({candidate_id:current().id,title:data.title,start:Number(data.start),end:Number(data.end),description:data.description,cta:data.cta},'Clip edits saved.');
+    case 'timeline-cut-form': {
+      const c = current(), start = Number(data.start), end = Number(data.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) throw new Error('Cut end must be after cut start.');
+      const remove_ranges = [...(c.remove_ranges || []).map(pair => pair.slice()), [start,end]].sort((a,b) => a[0] - b[0]);
+      await editRequest({candidate_id:c.id,remove_ranges},'Reviewed interval removed. Rerender before approval.');
+      state.cutDraft = null; drawTimeline(); return;
+    }
     case 'moment-form': {
       state.momentQuery = String(data.query || '');
       state.moments = await api(projectUrl('search-moments'), {query:state.momentQuery});
@@ -605,7 +839,7 @@ async function onSubmit(form, submitter) {
       const brand = {};
       for (const key of ['font','accent','text','background']) if (data[key]) brand[key] = data[key];
       const speaker_positions = data.positions ? JSON.parse(data.positions) : {};
-      return editRequest({style:data.style,platform:data.platform,resolution:Number(data.resolution),framing:data.framing,brand,
+      return editRequest({style:data.style,platform:data.platform,resolution:Number(data.resolution),framing:data.framing,encoder:data.encoder,brand,
         speaker_positions, cleanup:form.cleanup.checked, push_in:form.push_in.checked},'Render settings saved.');
     }
     case 'cuts-form':
@@ -626,6 +860,12 @@ async function onSubmit(form, submitter) {
         segments[index] = data.speaker.trim() ? {...cue,speaker:data.speaker.trim()} : cue;
       }
       return editRequest({segments},'Caption saved.');
+    }
+    case 'caption-review-form': {
+      if (!form.elements.namedItem('heard').checked) throw new Error('Listen to and check this caption first.');
+      const index = Number(form.dataset.index), cue_key = form.dataset.cueKey;
+      await api(projectUrl('review-caption'),{index,cue_key,reviewer:data.reviewer});
+      closeDialog(); await refresh(); notice('Caption review recorded.'); return;
     }
     case 'review-form': {
       const decision = submitter?.value;
@@ -654,7 +894,7 @@ document.addEventListener('submit',async event => {
 document.addEventListener('click', async event => {
   const node = event.target.closest('button'); if (!node || node.disabled) return;
   try {
-    if (node.dataset.clip) { state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
+    if (node.dataset.clip) { if (state.clipId !== node.dataset.clip) state.cutDraft = null; state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
     if (node.dataset.tab) { state.tab = node.dataset.tab; drawTab(); return; }
     if (node.dataset.cutAppend !== undefined) {
       const field = $('#cuts-form textarea'), range = node.dataset.start + ', ' + node.dataset.end;
@@ -662,6 +902,7 @@ document.addEventListener('click', async event => {
       return;
     }
     if (node.dataset.editCue !== undefined) { cueDialog(Number(node.dataset.editCue)); return; }
+    if (node.dataset.reviewCue !== undefined) { captionReviewDialog(Number(node.dataset.reviewCue)); return; }
     if (node.dataset.seek !== undefined) {
       const cue = state.project.segments[Number(node.dataset.seek)];
       const video = $('#video');
@@ -677,6 +918,13 @@ document.addEventListener('click', async event => {
       video.play().catch(notifyError); return;
     }
     switch (node.dataset.action) {
+      case 'depth':
+        if (!depthAllowed()) break;
+        depthEnabled = !depthEnabled;
+        try { localStorage.setItem('clipops-depth-motion', depthEnabled ? 'on' : 'off'); }
+        catch { /* Preference stays in memory only. */ }
+        syncDepth();
+        break;
       case 'fallbacks': await showFreeFallbacks(); break;
       case 'ambient':
         state.ambient = !state.ambient;
@@ -693,6 +941,18 @@ document.addEventListener('click', async event => {
       case 'batch': batchDialog(); break;
       case 'cut-dialog': await cutDialog(); break;
       case 'punch-dialog': punchDialog(); break;
+      case 'timing-undo': case 'timing-redo':
+        await restoreTiming(node.dataset.action === 'timing-undo' ? 'undo' : 'redo'); break;
+      case 'cut-mark-start': case 'cut-mark-end': {
+        const video = $('#video'), c = current();
+        if (!video || video.readyState < 1 || video.seeking) throw new Error('Wait for the video to finish seeking before marking a cut.');
+        const sourceTime = c.rendered && !state.sourceView ? mapPlayhead(c,video.currentTime,true) : video.currentTime;
+        const field = node.dataset.action === 'cut-mark-start' ? 'start' : 'end';
+        const value = sourceTime.toFixed(3);
+        state.cutDraft ||= {}; state.cutDraft[field] = value;
+        $('#timeline-cut-form').elements.namedItem(field).value = value;
+        break;
+      }
       case 'moment-seek': {
         const m = state.moments?.matches?.[Number(node.dataset.moment)];
         if (!m) throw new Error('Source moment is no longer available. Search again.');
@@ -749,12 +1009,19 @@ document.addEventListener('click', async event => {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && $('#video')) $('#video').controls = false; });
 document.addEventListener('input', event => {
   if (event.target.id === 'search') { state.query = event.target.value; state.page = 0; $('#transcript-list').innerHTML = transcriptList(); }
+  if (event.target.id === 'timeline-scrub') $('#video').currentTime = Number(event.target.value);
+  if (event.target.form?.id === 'timeline-cut-form' && ['start','end'].includes(event.target.name)) {
+    state.cutDraft ||= {}; state.cutDraft[event.target.name] = event.target.value;
+  }
 });
 document.addEventListener('change', event => {
   if (event.target.id === 'filter') { state.filter = event.target.value; $('#candidates').innerHTML = candidateRows(); }
 });
 window.addEventListener('hashchange',() => route().catch(notifyError));
 window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',syncAmbient);
+window.matchMedia(DEPTH_QUERY).addEventListener('change',syncDepth);
+document.addEventListener('visibilitychange',syncDepth);
+syncDepth();
 window.matchMedia('(max-width: 640px)').addEventListener('change',syncAmbient);
 document.addEventListener('visibilitychange', () => {
   const background = document.querySelector('.ambient-preview');

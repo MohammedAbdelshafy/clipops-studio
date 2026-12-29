@@ -8,8 +8,8 @@ from fractions import Fraction
 import os
 from pathlib import Path
 import re
-import selectors
 import subprocess
+import threading
 import time
 import unicodedata
 
@@ -46,29 +46,42 @@ def _run(command, timeout):
         raise RuntimeError(f"{command[0]} must be installed locally") from exc
     deadline = time.monotonic() + timeout
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
-    with proc, selectors.DefaultSelector() as selector:
-        selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
-        selector.register(proc.stderr, selectors.EVENT_READ, "stderr")
+    errors = []
+
+    def drain(name):
         try:
-            while selector.get_map():
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ValueError(f"{command[0]} exceeded its inspection deadline")
-                for key, _ in selector.select(remaining):
-                    chunk = os.read(key.fd, 65536)
-                    if not chunk:
-                        selector.unregister(key.fd)
-                        continue
-                    output = buffers[key.data]
-                    if len(output) + len(chunk) > 2 * 1024**2:
-                        raise ValueError("Media diagnostics exceeded the local inspection limit")
-                    output.extend(chunk)
-            code = proc.wait(timeout=max(.01, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError(f"{command[0]} exceeded its inspection deadline") from exc
-        finally:
-            if proc.poll() is None:
-                proc.kill()
+            stream = proc.stdout if name == "stdout" else proc.stderr
+            while True:
+                chunk = os.read(stream.fileno(), 65536)
+                if not chunk:
+                    break
+                output = buffers[name]
+                if len(output) + len(chunk) > 2 * 1024**2:
+                    raise ValueError("Media diagnostics exceeded the local inspection limit")
+                output.extend(chunk)
+        except BaseException as exc:
+            errors.append(exc)
+
+    # select() only accepts sockets on Windows; threads drain pipes on every OS.
+    readers = [threading.Thread(target=drain, args=(name,), daemon=True)
+               for name in ("stdout", "stderr")]
+    for reader in readers:
+        reader.start()
+    try:
+        code = proc.wait(timeout=max(.01, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"{command[0]} exceeded its inspection deadline") from exc
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    for reader in readers:
+        reader.join(timeout=max(.01, deadline - time.monotonic()))
+    if proc.stdout:
+        proc.stdout.close()
+    if proc.stderr:
+        proc.stderr.close()
+    if errors:
+        raise errors[0]
     return subprocess.CompletedProcess(command, code, *(buffers[k].decode("utf-8", "replace")
                                                          for k in ("stdout", "stderr")))
 
@@ -280,11 +293,14 @@ def _scan(path, has_audio, secs):
 
 
 def inspect_export(path: str | Path, expected_duration: float, dimensions, segments=None,
-                   source_info=None, *, prior_fingerprints=(), require_sidecars=False) -> dict:
+                   source_info=None, *, prior_fingerprints=(), require_sidecars=False,
+                   allow_no_captions=False) -> dict:
     """Return only technical gate status. Editorial approval is always a separate action.
 
     segments are clip-relative rendered caption cues. prior_fingerprints contains
     decoded_media_sha256 values from other exports intended to be distinct.
+    allow_no_captions is only for a deliberately captionless editorial workflow;
+    it never bypasses validation of captions that are present.
     """
     checks, evidence = {}, {}
     report = {"passed": False, "checks": checks, "evidence": evidence, "manual_review": list(MANUAL_REVIEW)}
@@ -318,10 +334,15 @@ def inspect_export(path: str | Path, expected_duration: float, dimensions, segme
     checks["av_start_alignment"] = start_delta is not None and start_delta <= tolerance
     checks["av_end_alignment"] = end_delta is not None and end_delta <= tolerance
     if segments is not None:
-        cap_checks, cap_evidence = _caption_report(segments, expected if expected is not None else seconds,
-                                                   media["dimensions"])
-        checks.update(cap_checks)
-        evidence["captions"] = cap_evidence
+        if allow_no_captions is True and segments == []:
+            checks["caption_intentionally_disabled"] = True
+            evidence["captions"] = {"count": 0, "mode": "intentionally captionless"}
+            report["manual_review"].append("Confirm that captionless delivery is intentional and suitable for this clip.")
+        else:
+            cap_checks, cap_evidence = _caption_report(segments, expected if expected is not None else seconds,
+                                                       media["dimensions"])
+            checks.update(cap_checks)
+            evidence["captions"] = cap_evidence
         sidecars = [Path(path).with_suffix(suffix) for suffix in (".srt", ".vtt")]
         if require_sidecars or any(item.exists() for item in sidecars):
             checks["editable_sidecars_match"] = all(_check_sidecar(item, segments) for item in sidecars)
