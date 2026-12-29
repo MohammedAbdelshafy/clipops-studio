@@ -25,6 +25,23 @@ class Fonts(unittest.TestCase):
         self.assertTrue(result["fallback"])
         self.assertEqual(result["requested"], "DejaVu Sans")
 
+    def test_windows_system_font_is_an_explicit_fallback(self):
+        def windows_arial(path):
+            normalized = str(path).lower().replace("\\", "/")
+            return normalized.endswith("/fonts/arialbd.ttf")
+        result = clipops_fonts.resolve_font("DejaVu Sans", exists=windows_arial)
+        self.assertTrue(result["fallback"])
+        self.assertTrue(result["path"].lower().endswith("arialbd.ttf"))
+        self.assertEqual(result["requested"], "DejaVu Sans")
+
+    def test_windows_unicode_font_can_fallback_for_arabic(self):
+        def windows_arabic(path):
+            normalized = str(path).lower().replace("\\", "/")
+            return normalized.endswith("/fonts/arialuni.ttf")
+        result = clipops_fonts.resolve_font("Noto Sans Arabic", exists=windows_arabic)
+        self.assertTrue(result["fallback"])
+        self.assertTrue(result["path"].lower().endswith("arialuni.ttf"))
+
     def test_missing_font_raises(self):
         with self.assertRaises(RuntimeError):
             clipops_fonts.resolve_font("DejaVu Sans", exists=lambda p: False)

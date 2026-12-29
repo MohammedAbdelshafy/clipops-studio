@@ -55,10 +55,15 @@ def make_source(dest, seconds=72):
     return dest
 
 
+def _filter_path(path):
+    """Escape a local path for FFmpeg filter-option syntax on Windows and POSIX."""
+    return str(path).replace("\\", "/").replace(":", r"\:")
+
+
 def render_vertical(source, dest, clip, preset_name="reels"):
     """Real render: crop/scale via preset args + burned caption (hook)."""
     args, report = presets.ffmpeg_args(preset_name, "final")
-    font = resolve_font("DejaVu Sans")["path"]
+    font = _filter_path(resolve_font("DejaVu Sans")["path"])
     caption = clip["hook"].replace("'", "").replace(":", " ")[:60]
     drawtext = (f"drawtext=fontfile='{font}':text='{caption}':fontsize=54:"
                 f"fontcolor=white:borderw=3:x=(w-text_w)/2:y=h*0.62")

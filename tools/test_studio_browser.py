@@ -56,9 +56,12 @@ def wait_for_upload_and_project(page, ctx, url, upload_id, source, chunk_bytes, 
     """
     total = source.stat().st_size
     chunks = -(-total // chunk_bytes)
-    per_chunk = min(1.5, max(0.08, chunk_seconds * 3))
-    budget_ms = int(min(8 * 60_000, max(30_000, chunks * per_chunk * 1000 + 20_000)))
-    stall_s = max(15.0, per_chunk * 8)
+    # Windows loopback uploads and project verification have materially higher
+    # per-chunk overhead than the Linux release runner, especially on small files.
+    # Use a conservative floor; the no-progress deadline still detects a real stall.
+    per_chunk = min(2.0, max(0.75, chunk_seconds * 4))
+    budget_ms = int(min(8 * 60_000, max(120_000, chunks * per_chunk * 1000 + 30_000)))
+    stall_s = max(30.0, per_chunk * 8)
     deadline = time.monotonic() + budget_ms / 1000
     last_offset = 0
     last_progress = time.monotonic()
@@ -266,6 +269,14 @@ def main():
             settings = page.locator('#settings-form')
             settings.locator('[name="resolution"]').select_option('720')
             settings.locator('[name="accent"]').fill('#B4DF87')
+            host_color = settings.locator('[data-speaker-color="host"]')
+            expect(host_color).to_have_count(1)
+            host_color.evaluate("""el => {
+                el.value = '#56B4E9';
+                el.dispatchEvent(new Event('input', {bubbles: true}));
+                el.dispatchEvent(new Event('change', {bubbles: true}));
+            }""")
+            expect(settings.locator('[data-speaker-color="guest"]')).to_have_count(1)
             settings.get_by_role('button',name='Save render settings').click()
             expect(page.get_by_role('status').last).to_have_text('Render settings saved.')
             page.get_by_role('button',name='Clip details').click()

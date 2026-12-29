@@ -25,6 +25,7 @@ import unicodedata
 import wave
 
 from clipops import sec_to_stamp
+from clipops_caption_qc import MIN_CONTRAST, contrast_ratio
 
 
 @dataclass(frozen=True)
@@ -214,16 +215,33 @@ def _select_encoder(requested):
 
 def _brand(brand, style):
     brand = dict(brand or {})
-    unknown = brand.keys() - {"font", "accent", "text", "background", "logo", "rights_confirmed"}
+    unknown = brand.keys() - {"font", "accent", "text", "background", "speaker_colors", "logo", "rights_confirmed"}
     if unknown:
         raise ValueError("Unknown brand setting")
     settings = {"font": style.font, "accent": style.accent, "text": "#FFFFFF",
-                "background": style.background, **brand}
+                "background": style.background, "speaker_colors": {}, **brand}
     if settings["font"] not in FONTS:
         raise ValueError("Unsupported brand typeface")
     for key in ("accent", "text", "background"):
         if not isinstance(settings[key], str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", settings[key]):
             raise ValueError(f"{key} must be #RRGGBB")
+    speaker_colors = settings["speaker_colors"]
+    if not isinstance(speaker_colors, dict) or len(speaker_colors) > 16:
+        raise ValueError("Speaker colors must map at most sixteen speaker labels to colors")
+    normalized_speaker_colors = {}
+    for speaker, color in speaker_colors.items():
+        if not isinstance(speaker, str) or not speaker.strip() or len(speaker.strip()) > 80:
+            raise ValueError("Speaker color labels must contain 1–80 characters")
+        if not isinstance(color, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
+            raise ValueError("Speaker colors require #RRGGBB")
+        color = color.upper()
+        ratio = contrast_ratio(color, settings["background"])
+        if ratio < MIN_CONTRAST:
+            raise ValueError(
+                f"Speaker color for {speaker.strip()!r} has contrast {ratio}:1; "
+                f"choose a color meeting {MIN_CONTRAST}:1 against the caption panel")
+        normalized_speaker_colors[speaker.strip()] = color
+    settings["speaker_colors"] = normalized_speaker_colors
     if settings.get("logo") and settings.get("rights_confirmed") is not True:
         raise ValueError("A local logo requires explicit rights confirmation")
     return settings
@@ -276,6 +294,7 @@ def _phrases(rows, max_words):
         if group:
             phrases.append({"start": group[0]["start"], "end": max(x["end"] for x in group),
                             "text": " ".join(x["text"] for x in group),
+                            "speaker": group[0].get("speaker"),
                             "words": list(group) if all(x["timed"] for x in group) else []})
             group.clear()
 
@@ -294,7 +313,8 @@ def _phrases(rows, max_words):
         if result and phrase["start"] < result[-1]["end"]:
             prior = result[-1]
             prior.update(end=max(prior["end"], phrase["end"]),
-                         text=prior["text"] + " " + phrase["text"], words=[])
+                         text=prior["text"] + " " + phrase["text"], words=[],
+                         speaker=prior.get("speaker") if prior.get("speaker") == phrase.get("speaker") else None)
         else:
             result.append(phrase)
     return result
@@ -389,6 +409,22 @@ def _caption_files(directory, segments, ranges, style, platform, dimensions, bra
     max_width = width - 2 * horizontal
     max_height = math.floor(height * .22)
     panel = brand["background"]
+    speaker_colors = brand.get("speaker_colors") or {}
+    speaker_names = list(dict.fromkeys(
+        row.get("speaker") for row in segments
+        if isinstance(row, dict) and isinstance(row.get("speaker"), str)
+        and row["speaker"] in speaker_colors
+    ))[:16]
+    speaker_styles = {speaker: f"Speaker{index + 1:02d}"
+                      for index, speaker in enumerate(speaker_names)}
+    speaker_style_lines = []
+    for speaker in speaker_names:
+        color = _ass_color(speaker_colors[speaker])
+        speaker_style_lines.append(
+            f"Style: {speaker_styles[speaker]},{brand['font']},{base},&H00{color},"
+            f"&H00{_ass_color(brand['accent'])},&H10{_ass_color(panel)},&H65000000,"
+            f"-1,0,0,0,100,100,0,0,1,{max(2, round(base*.055))},1,2,{horizontal},{horizontal},{bottom},1"
+        )
     events = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}",
         "ScaledBorderAndShadow: yes", "WrapStyle: 2", "YCbCr Matrix: TV.709",
@@ -399,6 +435,7 @@ def _caption_files(directory, segments, ranges, style, platform, dimensions, bra
         f"Style: Body,{brand['font']},{base},&H00{_ass_color(brand['text'])},"
         f"&H00{_ass_color(brand['accent'])},&H10{_ass_color(panel)},&H65000000,"
         f"-1,0,0,0,100,100,0,0,1,{max(2, round(base*.055))},1,2,{horizontal},{horizontal},{bottom},1",
+        *speaker_style_lines,
         "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"
     ]
     srt = []
@@ -420,7 +457,8 @@ def _caption_files(directory, segments, ranges, style, platform, dimensions, bra
             rtl_fallback = bool(timed and _has_rtl_text(cue["text"]))
             if rtl_fallback:
                 timed = []
-            captions.append({"start": a, "end": b, "text": cue["text"], "lines": lines,
+            captions.append({"start": a, "end": b, "text": cue["text"],
+                             **({"speaker": cue["speaker"]} if cue.get("speaker") else {}), "lines": lines,
                              "line_widths": widths, "max_width": max_width,
                              "block_height": block_height, "max_height": max_height,
                              "font_size": size, "timing": "word-highlight" if timed else "phrase",
@@ -432,6 +470,9 @@ def _caption_files(directory, segments, ranges, style, platform, dimensions, bra
             for word in timed:
                 cuts.update((max(a, min(b, elapsed + word["start"])), max(a, min(b, elapsed + word["end"]))))
             points = sorted(cuts)
+            speaker_name = cue.get("speaker")
+            ass_style = speaker_styles.get(speaker_name, "Body")
+            reset_color = _ass_color(speaker_colors.get(speaker_name, brand["text"]))
             for begin, finish in zip(points, points[1:]):
                 if _ass_stamp(begin) == _ass_stamp(finish):
                     continue
@@ -445,13 +486,13 @@ def _caption_files(directory, segments, ranges, style, platform, dimensions, bra
                         value = _ass_escape(token)
                         if index == active:
                             value = (r"{\1c&H" + _ass_color(brand["accent"]) + "&}" + value
-                                     + r"{\1c&H" + _ass_color(brand["text"]) + "&}")
+                                     + r"{\1c&H" + reset_color + "&}")
                         pieces.append(value)
                         index += 1
                     spans.append(" ".join(pieces))
                 placement = rf"\an5\pos({width//2},{height//2})" if center_band else ""
                 body = r"{\fs" + str(size) + placement + "}" + r"\N".join(spans)
-                events.append(f"Dialogue: 0,{_ass_stamp(begin)},{_ass_stamp(finish)},Body,,0,0,0,,{body}")
+                events.append(f"Dialogue: 0,{_ass_stamp(begin)},{_ass_stamp(finish)},{ass_style},,0,0,0,,{body}")
         elapsed += right - left
     for name, lines in (("captions.ass", events), ("captions.srt", srt), ("captions.vtt", vtt)):
         (directory / name).write_text("\n".join(lines) + "\n", encoding="utf-8")

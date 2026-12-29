@@ -15,6 +15,11 @@ import subprocess
 
 LOG = logging.getLogger("clipops.fonts")
 
+# Windows does not ship DejaVu/Liberation fonts. Use well-known installed system
+# families as explicit, logged fallbacks so the desktop editor can render without
+# requiring users to install an extra font package.
+_WINDOWS_FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+
 # Ordered fallbacks per requested family. First existing file wins.
 _FALLBACK_FILES = {
     "DejaVu Sans": [
@@ -24,24 +29,35 @@ _FALLBACK_FILES = {
         "/System/Library/Fonts/Helvetica.ttc",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         "/Library/Fonts/Arial Bold.ttf",
+        str(_WINDOWS_FONTS / "arialbd.ttf"),
+        str(_WINDOWS_FONTS / "segoeuib.ttf"),
     ],
     "DejaVu Serif": [
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
         "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
         "/System/Library/Fonts/Times.ttc",
+        str(_WINDOWS_FONTS / "georgiab.ttf"),
+        str(_WINDOWS_FONTS / "timesbd.ttf"),
     ],
     "Liberation Sans": [
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        str(_WINDOWS_FONTS / "arialbd.ttf"),
+        str(_WINDOWS_FONTS / "segoeuib.ttf"),
     ],
     "Noto Sans Arabic": [
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
         "/System/Library/Fonts/Supplemental/GeezaPro.ttc",
+        str(_WINDOWS_FONTS / "arialuni.ttf"),
+        str(_WINDOWS_FONTS / "arial.ttf"),
+        str(_WINDOWS_FONTS / "tahomabd.ttf"),
     ],
 }
 _GENERIC = ["/System/Library/Fonts/Helvetica.ttc",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            str(_WINDOWS_FONTS / "arialbd.ttf"),
+            str(_WINDOWS_FONTS / "segoeuib.ttf")]
 
 
 def _fc_match(family):

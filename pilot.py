@@ -269,14 +269,27 @@ def settings(style, platform, resolution, framing, brand, positions):
         raise ValueError("Unknown editing style or export preset")
     if type(resolution) is not int or resolution not in (720, 1080, 2160) or framing not in pilot_edit.FRAMINGS:
         raise ValueError("Unknown resolution or framing option")
-    if not isinstance(brand, dict) or set(brand) - {"accent", "text", "background", "font"}:
+    if not isinstance(brand, dict) or set(brand) - {"accent", "text", "background", "font", "speaker_colors"}:
         raise ValueError("Unknown brand setting")
     for key, value in brand.items():
         if key == "font":
             if value not in pilot_edit.FONTS:
                 raise ValueError("Unsupported font")
+        elif key == "speaker_colors":
+            if not isinstance(value, dict) or len(value) > 16:
+                raise ValueError("Speaker colors must map at most sixteen speaker labels to colors")
+            for speaker, color in value.items():
+                clean_text(speaker, "Speaker", 80)
+                if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                    raise ValueError("Speaker colors require #RRGGBB")
         elif not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
             raise ValueError("Brand colors require #RRGGBB")
+    if isinstance(brand.get("speaker_colors"), dict):
+        brand = {**brand, "speaker_colors": {
+            speaker.strip(): color.upper() for speaker, color in brand["speaker_colors"].items()
+        }}
+    # Validate foreground contrast at save time, not after a costly render attempt.
+    pilot_edit._brand(brand, pilot_edit.STYLES[style])
     if not isinstance(positions, dict) or len(positions) > 16:
         raise ValueError("Speaker positions must map speaker names to normalized x coordinates")
     for speaker, x in positions.items():

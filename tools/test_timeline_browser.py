@@ -81,7 +81,13 @@ def main():
                 page.get_by_role('button',name='Mark end').click()
                 page.get_by_role('button',name='Remove interval').click()
                 expect(page.get_by_role('status').last).to_contain_text('Reviewed interval removed')
-                assert selection(root,job)['remove_ranges'] == [[2.2,2.6]]
+                cut = selection(root,job)['remove_ranges']
+                assert len(cut) == 1 and len(cut[0]) == 2, cut
+                assert cut[0][0] < cut[0][1], cut
+                # Browser seek positions are frame-quantized; verify the requested
+                # interval within the same 120 ms tolerance as seek_preview().
+                assert abs(cut[0][0] - 2.2) < .12, cut
+                assert abs(cut[0][1] - 2.6) < .12, cut
                 expect(page.locator('.timeline-cut')).to_have_count(1)
                 page.get_by_role('button',name='Undo last edit').click()
                 expect(page.get_by_role('status').last).to_contain_text('Undid timing')
@@ -89,13 +95,13 @@ def main():
                 assert len(selection(root,job)['punch_ins']) == 1
                 page.get_by_role('button',name='Redo edit').click()
                 expect(page.get_by_role('status').last).to_contain_text('Redid timing')
-                assert selection(root,job)['remove_ranges'] == [[2.2,2.6]]
+                assert selection(root,job)['remove_ranges'] == cut
                 form = page.locator('#timeline-cut-form')
                 form.locator('[name="start"]').fill('2.3')
                 form.locator('[name="end"]').fill('2.4')
                 form.get_by_role('button',name='Remove interval').click()
                 expect(page.get_by_role('status').last).to_contain_text('disjoint')
-                assert selection(root,job)['remove_ranges'] == [[2.2,2.6]]
+                assert selection(root,job)['remove_ranges'] == cut
                 detail = page.locator('#details-form')
                 detail.locator('[name="start"]').fill('0.5')
                 detail.get_by_role('button',name='Save clip edits').click()
@@ -105,7 +111,7 @@ def main():
                 page.get_by_role('button',name='Undo last edit').click()
                 expect(page.get_by_role('status').last).to_contain_text('Undid timing')
                 restored = selection(root,job)
-                assert restored['start'] == 0 and restored['remove_ranges'] == [[2.2,2.6]]
+                assert restored['start'] == 0 and restored['remove_ranges'] == cut
                 assert restored['punch_ins'] == [{'start':4.0,'end':5.0,'scale':1.08}]
                 # Simulate a second local editor changing the authoritative selection.
                 pilot.edit_project(root,job,candidate_id='c01',start=1.0)

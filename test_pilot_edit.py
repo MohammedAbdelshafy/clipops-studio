@@ -1,6 +1,7 @@
 """Real FFmpeg integration and editorial-timing regression tests for pilot presets."""
 from dataclasses import replace
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import pilot_edit as edit
 from pilot_qc import validate_source
+from clipops_caption_qc import MIN_CONTRAST, contrast_ratio
 
 
 def ffmpeg(*args):
@@ -17,13 +19,13 @@ def ffmpeg(*args):
 
 
 class CaptionTests(unittest.TestCase):
-    def captions(self, rows, ranges, style="podcast"):
+    def captions(self, rows, ranges, style="podcast", brand=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             profile = edit.STYLES[style]
             cues = edit._caption_files(root, rows, ranges, profile, "shorts", (720, 1280),
-                                       edit._brand(None, profile))
-            return cues, (root / "captions.ass").read_text(), (root / "captions.vtt").read_text()
+                                       edit._brand(brand, profile))
+            return cues, (root / "captions.ass").read_text(encoding="utf-8"), (root / "captions.vtt").read_text(encoding="utf-8")
 
     def test_mixed_script_word_timings_use_safe_phrase_rendering(self):
         rows = [{"start": 10, "end": 12, "text": "ليه RGB مهم؟",
@@ -37,8 +39,52 @@ class CaptionTests(unittest.TestCase):
         self.assertEqual(ass.count("Dialogue:"), 1)
         self.assertNotIn(r"{\1c", ass)
         self.assertIn("00:00:00.000 --> 00:00:01.600", vtt)
-        self.assertIn("ليه RGB مهم؟", vtt)
+        self.assertIn(rows[0]["text"], vtt)
         self.assertLessEqual(max(cues[0]["line_widths"]), cues[0]["max_width"])
+
+    def test_speaker_palette_creates_safe_per_speaker_ass_styles(self):
+        rows = [
+            {"start": 0, "end": .8, "text": "Hello there", "speaker": "Host"},
+            {"start": 1, "end": 1.8, "text": "Welcome back", "speaker": "Guest"},
+        ]
+        cues, ass, _ = self.captions(rows, [(0, 2)], brand={
+            "speaker_colors": {"Host": "#56B4E9", "Guest": "#E69F00"}
+        })
+        self.assertEqual([cue["speaker"] for cue in cues], ["Host", "Guest"])
+        self.assertIn("Style: Speaker01,", ass)
+        self.assertIn("Style: Speaker02,", ass)
+        self.assertIn("Dialogue: 0,0:00:00.00,0:00:00.80,Speaker01,", ass)
+        self.assertIn("Dialogue: 0,0:00:01.00,0:00:01.80,Speaker02,", ass)
+        self.assertNotIn("Host,Welcome", ass)
+        style_records = [line for line in ass.splitlines() if line.startswith("Style: ")]
+        self.assertEqual(len(style_records), 3)
+        self.assertTrue(all(len(line.split(",")) == 23 for line in style_records), style_records)
+
+    def test_speaker_palette_defaults_are_distinct_and_contrast_safe(self):
+        app = (Path(__file__).parent / "studio" / "app.js").read_text(encoding="utf-8")
+        match = re.search(r"const speakerDefaults = \[(.*?)\];", app, flags=re.S)
+        self.assertIsNotNone(match, "Desktop settings must define its speaker palette")
+        colors = re.findall(r"'(#[0-9A-Fa-f]{6})'", match.group(1))
+        self.assertEqual(len(colors), 16)
+        self.assertEqual(len(set(colors)), 16)
+        for color in colors:
+            for style in edit.STYLES.values():
+                self.assertGreaterEqual(
+                    contrast_ratio(color, style.background), MIN_CONTRAST,
+                    f"{color} is not legible against the {style.name if hasattr(style, 'name') else style} caption panel"
+                )
+
+    def test_overlapping_speakers_fall_back_to_neutral_caption_style(self):
+        rows = [
+            {"start": 0, "end": 1.2, "text": "First voice", "speaker": "Host"},
+            {"start": .8, "end": 1.7, "text": "Second voice", "speaker": "Guest"},
+        ]
+        cues, ass, _ = self.captions(rows, [(0, 2)], brand={
+            "speaker_colors": {"Host": "#56B4E9", "Guest": "#E69F00"}
+        })
+        self.assertEqual(len(cues), 1)
+        self.assertNotIn("speaker", cues[0])
+        self.assertIn("Dialogue: 0,0:00:00.00,0:00:01.70,Body,", ass)
 
     def test_left_to_right_words_still_highlight_at_their_real_times(self):
         rows = [{"start": 10, "end": 12, "text": "Why RGB matters?",
@@ -110,6 +156,16 @@ class CaptionTests(unittest.TestCase):
             edit._anchors({"guest": float("nan")})
         with self.assertRaises(ValueError):
             edit._brand({"logo": "any.png"}, edit.STYLES["fashion"])
+        with self.assertRaisesRegex(ValueError, "Speaker colors"):
+            edit._brand({"speaker_colors": {"Host": "not-a-color"}}, edit.STYLES["fashion"])
+        with self.assertRaisesRegex(ValueError, "contrast"):
+            edit._brand({"speaker_colors": {"Host": "#171B25"}}, edit.STYLES["podcast"])
+        self.assertGreaterEqual(
+            __import__("clipops_caption_qc").contrast_ratio("#F0D36C", edit.STYLES["egyptian"].background),
+            4.5)
+        with self.assertRaisesRegex(ValueError, "sixteen"):
+            edit._brand({"speaker_colors": {f"Speaker{i}": "#FFFFFF" for i in range(17)}},
+                        edit.STYLES["fashion"])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg toolchain required")
@@ -143,7 +199,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(result["framing"], "split")
         self.assertEqual(result["cutaway_count"], 1)
         self.assertTrue(info["has_audio"])
-        text = Path(result["srt"]).read_text()
+        text = Path(result["srt"]).read_text(encoding="utf-8")
         self.assertIn("00:00:00,700 --> 00:00:02,000", text)
         self.assertIn("شكل الضوء", text)
 

@@ -63,10 +63,13 @@ class PilotQualityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     qc.validate_source(path)
                 self.assertFalse(self.inspect(path)["passed"])
-        with (self.root / "sparse.mp4").open("wb") as f:
-            f.truncate(qc.MAX_SOURCE_BYTES + 1)
-        with self.assertRaisesRegex(ValueError, "20 GiB"):
-            qc.validate_source(self.root / "sparse.mp4")
+        # Exercise the size guard with a real local file and a reduced test-only limit.
+        # This avoids allocating a 20 GiB placeholder on Windows, where truncate is not sparse.
+        oversized = self.root / "oversized.mp4"
+        shutil.copyfile(self.good, oversized)
+        with patch.object(qc, "MAX_SOURCE_BYTES", oversized.stat().st_size - 1):
+            with self.assertRaisesRegex(ValueError, "20 GiB"):
+                qc.validate_source(oversized)
 
     def test_truncated_faststart_payload_fails_full_report(self):
         broken = self.root / "truncated-payload.mp4"
