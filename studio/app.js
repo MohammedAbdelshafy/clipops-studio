@@ -14,14 +14,45 @@ const publishPlatforms = {
   youtube:{label:'YouTube',url:'https://studio.youtube.com/'},
   threads:{label:'Threads',url:'https://www.threads.net/'}
 };
-function readStoredArray(key) { try { const value=JSON.parse(localStorage.getItem(key)||'[]'); return Array.isArray(value)?value:[]; } catch { return []; } }
-function readStoredObject(key) { try { const value=JSON.parse(localStorage.getItem(key)||'{}'); return value && typeof value==='object' && !Array.isArray(value)?value:{}; } catch { return {}; } }
+function readStoredArray(key) {
+  try {
+    const raw=localStorage.getItem(key)||'[]';
+    if (raw.length>16384) return [];
+    const value=JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    const clean=[], ids=new Set(), labels=new Set();
+    for (const item of value) {
+      if (!item || typeof item!=='object' || !/^[a-z0-9_-]{1,80}$/i.test(item.id || '') ||
+          !Object.hasOwn(publishPlatforms,item.platform) || typeof item.label!=='string') continue;
+      const label=item.label.trim(), identity=item.platform+':'+label.toLocaleLowerCase();
+      if (!label || label.length>80 || ids.has(item.id) || labels.has(identity) || clean.length>=30) continue;
+      ids.add(item.id); labels.add(identity);
+      clean.push({id:item.id,platform:item.platform,label});
+    }
+    return clean;
+  } catch { return []; }
+}
+function readStoredObject(key, valueType) {
+  try {
+    const raw=localStorage.getItem(key)||'{}';
+    if (raw.length>2000000) return Object.create(null);
+    const value=JSON.parse(raw);
+    if (!value || typeof value!=='object' || Array.isArray(value)) return Object.create(null);
+    const clean=Object.create(null), validKey=/^c\d{2,4}:[a-z0-9_-]{1,80}$/i;
+    for (const name of Object.keys(value).slice(0,500)) {
+      if (!validKey.test(name)) continue;
+      if (valueType==='mark' && value[name]===true) clean[name]=true;
+      else if (valueType==='caption' && typeof value[name]==='string' && value[name].length<=2200) clean[name]=value[name];
+    }
+    return clean;
+  } catch { return Object.create(null); }
+}
 const tabNames = {details:'Clip details', captions:'Transcript & captions', creative:'Creative review', tools:'Tools', settings:'Render settings', review:'Review & delivery'};
 const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], editHistory:null, captionStyle:'bold', showArchived:false, destinations:readStoredArray('clipops-publish-destinations'), publishMarks:readStoredObject('clipops-publish-marks'), publishCaptions:readStoredObject('clipops-publish-captions')};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], editHistory:null, captionStyle:'bold', showArchived:false, destinations:readStoredArray('clipops-publish-destinations'), publishMarks:readStoredObject('clipops-publish-marks','mark'), publishCaptions:readStoredObject('clipops-publish-captions','caption')};
 let noticeTimer;
 
 function clock(seconds) {
@@ -1004,7 +1035,7 @@ document.addEventListener('submit',async event => {
 document.addEventListener('click', async event => {
   const node = event.target.closest('button'); if (!node || node.disabled) return;
   try {
-    if (node.dataset.clip) { if (state.clipId !== node.dataset.clip) state.cutDraft = null; state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
+    if (node.dataset.clip && !['copy-caption','toggle-posted'].includes(node.dataset.action)) { if (state.clipId !== node.dataset.clip) state.cutDraft = null; state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
     if (node.dataset.tab) { state.tab = node.dataset.tab; drawTab(); return; }
     if (node.dataset.tool) { await runTool(node.dataset.tool); return; }
     if (node.dataset.projectAction) {
