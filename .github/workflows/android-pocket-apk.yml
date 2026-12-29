@@ -29,7 +29,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify hosted Android SDK and install API 35
+      - name: Verify hosted Android SDK and install API 36
         run: |
           set -euo pipefail
           echo "ANDROID_HOME=$ANDROID_HOME"
@@ -46,14 +46,33 @@ jobs:
       - name: Check private offline app manifest and archive integrity
         run: |
           set -euo pipefail
-          ! grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml
           grep -q 'android:usesCleartextTraffic="false"' android/app/src/main/AndroidManifest.xml
-          grep -q 'versionCode = 4' android/app/build.gradle.kts
-          grep -q 'HybridEndpoint.Engine.DEV_TUNNEL' android/app/src/main/java/com/mbm/clipops/pocket/MainActivity.kt
+          grep -q 'versionCode = 5' android/app/build.gradle.kts
           grep -q 'applicationId = "com.mbm.clipops.studio"' android/app/build.gradle.kts
           grep -q 'Tailscale-User-Login' studio.py
+          grep -q 'android:name=".StudioActivity"' android/app/src/main/AndroidManifest.xml
+          grep -q 'android:exported="true"' android/app/src/main/AndroidManifest.xml
+          test -s android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          test -s android/app/src/main/java/com/mbm/clipops/pocket/MainActivity.kt
+          grep -q 'HybridEndpoint.Engine.DEV_TUNNEL' android/app/src/main/java/com/mbm/clipops/pocket/MainActivity.kt
+          grep -q 'onShowFileChooser' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          grep -q 'onReceivedSslError' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          grep -q 'handler.cancel()' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          grep -q 'allowFileAccess=false' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          grep -q 'MIXED_CONTENT_NEVER_ALLOW' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          ! grep -q 'addJavascriptInterface' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
+          test -s android/app/src/main/java/com/mbm/clipops/pocket/StudioEndpoint.kt
+          test -s android/app/src/main/java/com/mbm/clipops/pocket/StudioFileTypes.kt
+          test -s android/app/src/test/java/com/mbm/clipops/pocket/StudioEndpointTest.kt
+          test -s android/app/src/test/java/com/mbm/clipops/pocket/StudioFileTypesTest.kt
           test -s docs/HYBRID_ANDROID_STUDIO.md
+          test -s docs/ANDROID_HYBRID_FULL_STUDIO.md
+          ! grep -q 'android.permission.CAMERA' android/app/src/main/AndroidManifest.xml
+          ! grep -q 'android.permission.RECORD_AUDIO' android/app/src/main/AndroidManifest.xml
           ! grep -q 'android.permission.READ_EXTERNAL_STORAGE' android/app/src/main/AndroidManifest.xml
+          ! grep -q 'android.permission.WRITE_EXTERNAL_STORAGE' android/app/src/main/AndroidManifest.xml
+          ! grep -q '/api/remote-pair' android/app/src/main/java/com/mbm/clipops/pocket/StudioActivity.kt
           test -s android/app/build/outputs/apk/debug/app-debug.apk
           unzip -t android/app/build/outputs/apk/debug/app-debug.apk | tail -n 1
           sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256SUMS.txt
