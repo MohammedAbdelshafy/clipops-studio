@@ -1,36 +1,70 @@
-# ClipOps Studio — hybrid Android with desktop feature access
+# ClipOps Studio — Android hybrid setup
 
-**Status:** private, supervised test architecture. Full Studio UI and rendering are served unchanged by the existing desktop Python + FFmpeg engine through a user-authorized HTTPS proxy. Offline Pocket trimming remains available inside the Android app. This is not an independent native port of every desktop algorithm.
+**Status:** supervised private test build. The Android launcher opens the same Studio UI served by the laptop/cloud Python + FFmpeg backend inside an Android WebView. This is not a second on-device implementation of every desktop algorithm.
 
-**Privacy:** no public hosting, no media copied between engines, no payments or API keys, no auto-publishing, no automatic failover. The laptop and cloud workspaces are separate and switching profiles does not synchronize projects, transcripts, approvals, or jobs.
+## 1. Recommended laptop path: Tailscale Serve
 
-## A. Laptop backend: Tailscale Serve (preferred for large videos)
+The backend must already be installed and running on the machine that owns the project files.
 
-1. Install Tailscale on the laptop and phone, sign in, and verify both are on the same trusted tailnet. Limit your tailnet ACL so only the owner can access the ClipOps service. Enable HTTPS certificates; do not enable Funnel.
-2. In the existing ClipOps source checkout on Linux or Windows WSL2, install the Python 3.11+, FFmpeg, fonts and Pillow prerequisites listed in docs/TRY_CLIPOPS.md.
-3. Run in the source directory: **bash START_CLIPOPS_TAILNET.sh laptop.your-tailnet.ts.net owner@example.com**. Replace the hostname and owner email with the exact values shown in your Tailscale account. This keeps ClipOps bound to 127.0.0.1 and blocks any client without the forwarded matching Tailscale-User-Login identity, including initial GET requests.
-4. In a separate terminal on the SAME host with access to the server's localhost port, run: **tailscale serve 8765**. Use Serve only, never **tailscale funnel**. Verify its output shows the expected private https://laptop.your-tailnet.ts.net address. If Tailscale runs on Windows and ClipOps runs in WSL2, first verify Windows-to-WSL localhost forwarding; if that does not work, configure Serve on the Linux host where localhost is actually reachable.
-5. In the Android ClipOps Studio app paste the exact private HTTPS URL under **LAPTOP**, tap **Open FULL Studio on laptop**. Chrome Custom Tab provides the original Studio project library, clip ranking, captions, source-moment search, creative review, render queue, approval and verified exports.
+1. Install Tailscale on the laptop and Android phone. Sign both into the same trusted tailnet as the exact owner account.
+2. Use narrow tailnet ACLs. Tailscale Serve traffic receives identity headers, including `Tailscale-User-Login`; ClipOps checks that value against the exact owner login configured at startup. This works for normal user devices, not tagged devices.
+3. On the backend checkout, run:
 
-## B. Private cloud fallback: Google Cloud Shell
+   `bash START_CLIPOPS_TAILNET.sh device.tailnet.ts.net owner@example.com`
 
-1. Sign in to Google Cloud Shell in Chrome on your Android phone and start its terminal; run the existing START_CLIPOPS_CLOUD_SHELL.sh from this repository.
-2. Copy the exact private HTTPS address printed by Cloud Shell, of the form https://8080-...cloudshell.dev, into the Android app under CLOUD and open it.
-3. Chrome handles your existing Google account sign-in. Embedded WebView login is deliberately not used. Cloud Shell expires and has small storage/CPU resources: use synthetic/small tests only. Do not ingest 15–20 GiB or assume uninterrupted rendering.
+   Replace the host and email with the exact MagicDNS host and owner login. The backend remains bound to `127.0.0.1`.
+4. In a second terminal on the same machine/network namespace, run `tailscale serve 8765` and verify the reported HTTPS host matches the one passed to the script.
+5. Keep Tailscale Funnel disabled. Serve is tailnet-only; Funnel is the public sharing mode. Never expose the ClipOps port directly to the LAN or public internet.
+6. Open ClipOps Studio on Android, enter the exact `https://device.tailnet.ts.net` address under Laptop, and connect. No pairing code is used; the server verifies the signed-in Tailscale identity on every request.
 
-## Offline backup and parity boundary
+For Windows + WSL2, verify that Tailscale Serve can reach the Studio process in the same network namespace. If Windows-to-WSL localhost forwarding is unreliable, run Serve where the backend's loopback listener is reachable.
 
-The APK includes the previous on-device Media3 import/trim/export Pocket tools if no private backend is reachable. These native-only tools do not provide transcript ranking, captions, scene detection, 20 GiB ingestion or approved batch exports. **Those desktop features become available only when the matching private backend is running and reachable.**
+## 2. Account-gated Cloud Shell fallback
 
-The app validates the two HTTPS URL profiles and rejects arbitrary public domains, http, credentials, query strings, URL paths and fragments. It saves only the hostnames in Android private preferences. It does not automatically transfer projects, retry uploads, promote renders or switch servers after failure.
+1. Open Google Cloud Shell in Chrome on Android and authenticate with the intended Google account.
+2. Start `bash START_CLIPOPS_CLOUD_SHELL.sh` from the repository.
+3. Copy the exact `https://8080-…cloudshell.dev` address printed by Cloud Shell into the Cloud field in ClipOps Studio.
+4. If Google sign-in or the Cloud Shell preview is blocked inside WebView, use the **Open Cloud Shell in Chrome** action or the secondary browser-mode screen.
 
-## Acceptance required before unrestricted delivery
+Cloud Shell is session-based and resource-limited. Treat it as a small-file fallback, not persistent compute or a 15–20 GiB processing host.
 
-- Confirm the owner can open the private laptop URL through Tailscale Android; confirm another tailnet user gets HTTP 403 even for GET /.
-- Open the Cloud Shell URL while authenticated as the owner, then verify unrelated Google accounts cannot enter.
-- From Android, test the same real (rights-cleared) import -> ranked candidates -> transcript correction -> render -> human review -> MP4/SRT/VTT/ZIP download path as desktop. Confirm the browser can resume a synthetic interrupted upload without duplicate jobs.
-- Test the Windows WSL2 + Tailscale port forwarding on the actual laptop, and verify original-source read-only paths. No client footage should be uploaded to arbitrary services.
-- Run human editorial QA on an authorized hour-long mixed-language recording and physical 15–20 GiB transfer/resume on the actual workstation. Neither is proven by an APK build.
-- Multi-editor login, server-side tenancy, durable cloud compute, secure cross-engine sync and paid/public deployment remain blocked pending separate design, security acceptance and explicit owner approval.
+## 3. Other private/browser modes and offline Pocket
 
-References: https://tailscale.com/docs/features/tailscale-serve ; https://developer.chrome.com/docs/android/custom-tabs/guide-get-started ; https://docs.cloud.google.com/shell/docs/using-web-preview
+The **Other private modes** action opens the existing secondary Android screen. It retains:
+- Microsoft Dev Tunnels with its own account gate and one-time pairing flow, for small tests only.
+- Browser-based Cloud Shell access.
+- Native Media3 Pocket trimming when no backend is reachable.
+
+Dev Tunnels and the in-app Tailscale WebView are different connection paths; they do not share authentication or project state.
+
+## 4. What the WebView provides
+
+The WebView loads the desktop Studio app and its existing routes: projects, timed transcript, source-moment search, creative review, timeline editing, render queue, human approvals, and approved MP4/SRT/VTT/ZIP downloads. The Android system document picker supplies user-selected content URIs; Android Save As receives approved exports.
+
+The phone does not run the desktop FFmpeg or ASR pipeline. Laptop and Cloud Shell have separate project roots. Switching engines does not synchronize media, transcripts, approvals, jobs or undo history.
+
+## 5. Security and release limits
+
+- Only exact HTTPS Tailscale Serve and Cloud Shell host patterns are accepted; no arbitrary host, port, path, query or fragment is accepted for the saved backend origin.
+- WebView file-scheme access is disabled, mixed content is blocked, Safe Browsing is on, and TLS errors are always cancelled.
+- External links leave the WebView. No JavaScript bridge to Android native code is exposed.
+- File selection uses Android's Storage Access Framework. The manifest requests Internet access only; it does not request camera or broad storage permissions.
+- The native export bridge accepts only same-origin approved MP4/SRT/VTT or approved-delivery ZIP paths, streams data to a user-selected destination, blocks redirects and enforces an 8 GiB export cap.
+- The server remains loopback-bound. The app does not provision servers, enable Funnel, store platform credentials or publish content.
+
+**Not verified:** physical Samsung/Android device playback, real 15–20 GiB transfer/restart, long-form upload interruption recovery in WebView, Arabic/Franco ASR accuracy, and full 45–60 minute editorial acceptance. Use the desktop local-source lane for large original media until a separate Android large-file acceptance test passes.
+
+## 6. Build and QA
+
+GitHub Actions runs Kotlin/JUnit unit tests and builds a debug APK. The workflow does not boot an emulator or replace physical-device QA. Test on a real Android device before relying on uploads/downloads, WebView file picking, codec playback or Cloud Shell account login.
+
+The debug APK uses application ID `com.mbm.clipops.studio`, version code 5, and is distributed as a test artifact. Debug signing may change between CI runs, so a later debug build may require uninstalling the previous hybrid test build. The Pocket functionality remains reachable inside the app.
+
+## Official developer references
+
+- [Tailscale Serve: ACLs and identity headers](https://tailscale.com/docs/features/tailscale-serve)
+- [Tailscale identity](https://tailscale.com/docs/concepts/tailscale-identity)
+- [Android WebViewClient: cancel TLS certificate errors](https://developer.android.com/reference/android/webkit/WebViewClient)
+- [Android WebChromeClient: user-mediated file chooser](https://developer.android.com/reference/android/webkit/WebChromeClient)
+- [Android ADB and device debugging](https://developer.android.com/tools/adb)
+- [Cloud Shell web preview](https://docs.cloud.google.com/shell/docs/using-web-preview)
