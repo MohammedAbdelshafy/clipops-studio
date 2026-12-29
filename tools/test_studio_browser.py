@@ -271,7 +271,11 @@ def main():
             settings.locator('[name="accent"]').fill('#B4DF87')
             host_color = settings.locator('[data-speaker-color="host"]')
             expect(host_color).to_have_count(1)
-            host_color.fill('#56B4E9')
+            host_color.evaluate("""el => {
+                el.value = '#56B4E9';
+                el.dispatchEvent(new Event('input', {bubbles: true}));
+                el.dispatchEvent(new Event('change', {bubbles: true}));
+            }""")
             expect(settings.locator('[data-speaker-color="guest"]')).to_have_count(1)
             settings.get_by_role('button',name='Save render settings').click()
             expect(page.get_by_role('status').last).to_have_text('Render settings saved.')
