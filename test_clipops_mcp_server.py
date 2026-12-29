@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import copy
-import hashlib
+import contextlib
 import io
 import json
 import tempfile
@@ -66,6 +66,7 @@ class FakeEngine:
     def __init__(self, project=None):
         self.project = copy.deepcopy(project or PROJECT)
         self.last_updates = None
+        self.lock_held = False
 
     def private_root(self, root):
         path = Path(root)
@@ -75,6 +76,14 @@ class FakeEngine:
         except OSError:
             pass
         return path.resolve()
+
+    @contextlib.contextmanager
+    def lock(self, directory, filename):
+        self.lock_held = True
+        try:
+            yield
+        finally:
+            self.lock_held = False
 
     def list_projects(self, root):
         return [copy.deepcopy(self.project)]
@@ -86,6 +95,10 @@ class FakeEngine:
 
     def edit_project(self, root, project_id, **updates):
         self.last_updates = copy.deepcopy(updates)
+        if "expected_transcript_sha256" in updates:
+            actual = mcp._transcript_digest(self.project["segments"])
+            if actual != updates["expected_transcript_sha256"]:
+                raise ValueError("Transcript changed since inspection. Refresh and reconcile before editing.")
         if project_id != self.project["id"]:
             raise FileNotFoundError("Project not found")
         if "segments" in updates:
@@ -198,6 +211,36 @@ class MCPBridgeTests(unittest.TestCase):
         self.assertEqual(result["segment_count_after"], 1)
         self.assertTrue(result["approval_reset"])
         autosave.assert_called_once()
+
+    def test_transcript_revision_detects_change_between_read_and_write(self):
+        current_hash = mcp._transcript_digest(self.engine.project["segments"])
+        revised = [{"start": 1.0, "end": 4.0, "text": "Agent revision"}]
+        original_edit = self.engine.edit_project
+
+        def concurrent_human_edit(root, project_id, **updates):
+            self.engine.project["segments"][0]["text"] = "Human changed it first"
+            return original_edit(root, project_id, **updates)
+
+        with patch.object(self.engine, "edit_project", side_effect=concurrent_human_edit):
+            with self.assertRaisesRegex(ValueError, "changed since inspection"):
+                self.server.call_tool("apply_transcript_revision", {
+                    "project_id": PROJECT_ID,
+                    "expected_transcript_sha256": current_hash,
+                    "segments": revised,
+                    "confirm": True,
+                })
+
+    def test_project_copy_holds_the_project_worker_lock(self):
+        def assert_locked(root, engine, project_id):
+            self.assertTrue(engine.lock_held)
+            raise RuntimeError("copy attempted while project lock is held")
+
+        with patch.object(mcp.studio_tools, "duplicate_project", side_effect=assert_locked):
+            with self.assertRaisesRegex(RuntimeError, "lock is held"):
+                self.server.call_tool("create_project_version", {
+                    "project_id": PROJECT_ID, "confirm": True,
+                })
+        self.assertFalse(self.engine.lock_held)
 
     def test_create_project_version_requires_confirmation(self):
         with self.assertRaisesRegex(ValueError, "confirm=true"):

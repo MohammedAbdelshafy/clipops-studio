@@ -1,4 +1,5 @@
 """Regression coverage for private project state, interrupted renders and signed-off delivery."""
+import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -135,6 +136,26 @@ class PilotTests(unittest.TestCase):
             changed = pilot.edit_project(self.root, job, segments=rows)
             self.assertNotIn("words", changed["segments"][0])
             self.assertFalse(changed["candidates"][0]["rendered"])
+
+    def test_transcript_revision_guard_rejects_stale_agent_edits(self):
+        job = self.create()
+        project = pilot.get_project(self.root, job)
+        original = project["segments"]
+        digest = hashlib.sha256(json.dumps(
+            original, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+        revised = [dict(row) for row in original]
+        revised[0]["text"] = "A corrected first transcript cue."
+        updated = pilot.edit_project(
+            self.root, job, segments=revised, expected_transcript_sha256=digest)
+        self.assertEqual(updated["segments"][0]["text"], revised[0]["text"])
+        with self.assertRaisesRegex(ValueError, "Transcript changed since inspection"):
+            pilot.edit_project(
+                self.root, job, segments=original,
+                expected_transcript_sha256=digest)
+        self.assertEqual(
+            pilot.get_project(self.root, job)["segments"][0]["text"],
+            revised[0]["text"])
 
     def test_resume_after_interruption_keeps_completed_bundle(self):
         job = self.create()

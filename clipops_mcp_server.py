@@ -303,7 +303,9 @@ class ClipOpsMCPServer:
         segments = arguments.get("segments")
         if not isinstance(segments, list) or not 1 <= len(segments) <= MAX_TRANSCRIPT_SEGMENTS:
             raise ValueError(f"segments must contain 1 to {MAX_TRANSCRIPT_SEGMENTS} timed cues")
-        updated = self.engine.edit_project(self.root, project_id, segments=segments)
+        updated = self.engine.edit_project(
+            self.root, project_id, segments=segments,
+            expected_transcript_sha256=expected)
         studio_tools.schedule_project_autosave(self.root, updated)
         next_segments = updated.get("segments", []) or []
         return {
@@ -320,11 +322,15 @@ class ClipOpsMCPServer:
         if arguments.get("confirm") is not True:
             raise ValueError("Set confirm=true to create a separate project version")
         project_id = _project_id(arguments.get("project_id"))
-        source_project = self._project(project_id)
+        self._project(project_id)
         target_platform = arguments.get("target_platform")
         if target_platform is not None and target_platform not in clipops_presets.PRESETS:
             raise ValueError("target_platform must be one of the supported ClipOps export presets")
-        copied = studio_tools.duplicate_project(self.root, self.engine, project_id)
+        source_directory = self.root / project_id
+        # The same cross-process lease used by render/edit operations prevents
+        # copying a project while its state or artifacts are being rewritten.
+        with self.engine.lock(source_directory, ".worker"):
+            copied = studio_tools.duplicate_project(self.root, self.engine, project_id)
         version_id = copied["id"]
         updated = (self.engine.edit_project(self.root, version_id, platform=target_platform)
                    if target_platform else self._project(version_id))

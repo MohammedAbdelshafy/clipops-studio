@@ -461,11 +461,22 @@ def edit_project(root, job_id, **updates):
     directory = project_dir(root, job_id)
     fields = {"segments", "style", "platform", "brand", "framing", "resolution", "speaker_positions",
               "candidate_id", "title", "description", "cta", "start", "end", "editor", "audience", "rerank",
-              "cleanup", "push_in", "remove_ranges", "punch_ins", "encoder", "expected_timing"}
+              "cleanup", "push_in", "remove_ranges", "punch_ins", "encoder", "expected_timing", "expected_transcript_sha256"}
     if set(updates) - fields:
         raise ValueError("Unknown project edit")
     with lock(directory, ".worker"):
         state = load_json(directory / PROJECT_FILE)
+        if "expected_transcript_sha256" in updates:
+            expected_digest = updates["expected_transcript_sha256"]
+            if not isinstance(expected_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
+                raise ValueError("Invalid expected transcript revision")
+            transcript_file = state.get("transcript_file")
+            current_segments = load_json(directory / transcript_file) if transcript_file else []
+            digest_payload = json.dumps(current_segments, ensure_ascii=False, sort_keys=True,
+                                        separators=(",", ":"), allow_nan=False).encode("utf-8")
+            current_digest = hashlib.sha256(digest_payload).hexdigest()
+            if current_digest != expected_digest:
+                raise ValueError("Transcript changed since inspection. Refresh and reconcile before editing.")
         if "expected_timing" in updates:
             expected = updates["expected_timing"]
             if (not isinstance(expected, dict) or set(expected) != {"start", "end", "remove_ranges", "punch_ins"}
@@ -550,7 +561,7 @@ def edit_project(root, job_id, **updates):
                         approval_reset(clip, False)
         if json.dumps(state, sort_keys=True) != original:
             entry = {"at": now(), "candidate": updates.get("candidate_id"),
-                     "fields": sorted(updates.keys() - {"candidate_id", "expected_timing"})}
+                     "fields": sorted(updates.keys() - {"candidate_id", "expected_timing", "expected_transcript_sha256"})}
             if clip_fields:
                 entry["selection"] = {key: clip[key] for key in ("start", "end", "remove_ranges", "punch_ins") if key in clip}
             state["edits"] = (state.get("edits", []) + [entry])[-100:]
