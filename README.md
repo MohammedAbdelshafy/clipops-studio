@@ -18,6 +18,12 @@ Run `./launch-studio` after installing the free local dependencies. [First test]
 
 **Manual multi-account publishing desk:** Prepare account-specific captions and official platform upload handoffs for clips that passed technical QC and editorial approval. Posting remains a human action; the desk stores no platform credentials and does not claim to verify a live post. [Workflow and compliance limits](docs/MULTI_ACCOUNT_PUBLISHING_HANDOFF.md).
 
+**Distribution research:** [Abondy / creator-network evaluation](docs/ABONDY_DISTRIBUTION_PLAN.md) separates owned-account handoff from opt-in creator networks; read-only research first, no spend or orders by default.
+
+**Release gates:** [15–20 GiB ingest and editorial acceptance](docs/RC_SYNC_20GB_SECURITY_AND_EDITORIAL_GATES.md) and the [current release hardening checklist](docs/RELEASE_HARDENING_CHECKLIST.md). A genuine large-file acceptance run is still required; sparse fixtures do not prove 20 GiB support.
+
+**Android QA:** [Current device matrix](android/QA_DEVICE_MATRIX.md) records the WebView client, CI scope and physical-device tests still outstanding.
+
 **Local MCP agent bridge (new, first implementation):** Connect Codex, Claude Code or another MCP client to the same private ClipOps project root over stdio. Agents can inspect timed transcripts/candidates, search speech, propose cuts, run editorial checks, and apply confirmed candidate/transcript edits with revision guards. It does not render, approve or publish. [Setup and safeguards](docs/MCP_AGENT_BRIDGE.md).
 
 **Desktop creative-review improvements (merged and locally testable):** In **Creative review**, use **Find source moments** to search the existing timestamped transcript in English or Arabic and preview selected in/out points. Use **Analyze visual scene changes** to inspect real frame transitions of that candidate using local FFmpeg. Nothing cuts or changes approvals until you apply and rerender the reviewed edit. [Implementation and constraints](docs/COMPETITIVE_UPGRADE_2026-11-20.md).
