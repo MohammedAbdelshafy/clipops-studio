@@ -179,6 +179,12 @@ class EndpointWiring(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required")
 class DemoAndKit(unittest.TestCase):
+    def test_ffmpeg_filter_path_escapes_windows_drive_colon(self):
+        import clipops_demo
+        self.assertEqual(
+            clipops_demo._filter_path(r"C:\Windows\Fonts\arialbd.ttf"),
+            r"C\:/Windows/Fonts/arialbd.ttf")
+
     def test_demo_end_to_end_small(self):
         import clipops_demo
         with tempfile.TemporaryDirectory() as tmp:

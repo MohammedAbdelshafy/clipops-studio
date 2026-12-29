@@ -12,7 +12,9 @@ For the optional Astra 6.3 source-grounded editorial review workflow, see
 
 **Android phone:** [Run in account-restricted Google Cloud Shell](docs/ANDROID_CLOUD_SHELL.md) using `bash START_CLIPOPS_CLOUD_SHELL.sh` after opening the repository in Cloud Shell. This is a session-based private preview, not persistent hosting.
 
-**Desktop release and outstanding work:** [November 20 integration audit](docs/DESKTOP_RELEASE_AUDIT_2026-11-20.md). Desktop remains the primary local-processing product. The Android APK provides the same web editing UI through a separately selected private backend; its native Pocket path is only a limited offline trim fallback.
+**Desktop release and outstanding work:** [November 20 integration audit](docs/DESKTOP_RELEASE_AUDIT_2026-11-20.md). Desktop is the primary local-processing product.
+
+**Current competitive audit:** [December 30 desktop capability review and roadmap](docs/DESKTOP_COMPETITIVE_AUDIT_2026-12-30.md) compares documented editor capabilities, marks implemented/partial/missing features, and defines measurable acceptance gates.
 
 Run `./launch-studio` after installing the free local dependencies. [First test](docs/TRY_CLIPOPS.md) · [Pilot guide](PILOT.md) · [Offline-first fallbacks](docs/FREE_FALLBACKS.md) · [Evidence and limits](docs/RC_HARDENING_RESULTS.md).
 

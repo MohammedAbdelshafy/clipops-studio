@@ -63,6 +63,20 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
         self.assertNotIn("model_path", pilot.get_project(self.root, project))
 
+    def test_project_settings_validate_speaker_brand_palette(self):
+        prefs = pilot.settings("podcast", "shorts", 1080, "contain",
+                               {"speaker_colors": {"Host": "#56b4e9"}}, {})
+        self.assertEqual(prefs["brand"]["speaker_colors"], {"Host": "#56B4E9"})
+        with self.assertRaisesRegex(ValueError, "Speaker colors"):
+            pilot.settings("podcast", "shorts", 1080, "contain",
+                           {"speaker_colors": {"Host": "blue"}}, {})
+        with self.assertRaisesRegex(ValueError, "contrast"):
+            pilot.settings("podcast", "shorts", 1080, "contain",
+                           {"speaker_colors": {"Host": "#171B25"}}, {})
+        with self.assertRaisesRegex(ValueError, "sixteen"):
+            pilot.settings("podcast", "shorts", 1080, "contain",
+                           {"speaker_colors": {f"S{i}": "#FFFFFF" for i in range(17)}}, {})
+
     def test_webm_preview_is_cached_private_and_does_not_approve_delivery(self):
         job = self.create()
         with patch.object(pilot.pilot_edit, "render", self.render):

@@ -448,7 +448,24 @@ function creativeReview() {
 function settings() {
   const p = state.project, brand = p.brand || {};
   const fonts = Object.fromEntries(['DejaVu Sans','DejaVu Serif','Liberation Sans','Noto Sans Arabic'].map(f => [f,f]));
-  return `<form id="settings-form"><div class="form-grid">${formField('Editing style',`<select name="style">${options(styles,p.style)}</select>`)}${formField('Export format',`<select name="platform">${options(platforms,p.platform)}</select>`)}${formField('Canvas resolution',`<select name="resolution">${options({720:'720p',1080:'1080p',2160:'4K · source-supported'},p.resolution || 1080)}</select>`)}${formField('Framing',`<select name="framing">${options({contain:'Keep the full frame',crop:'Center crop',faces:'Face-guided crop',speaker:'Follow labeled speakers',split:'Two-speaker layout'},p.framing || 'contain')}</select>`)}${formField('Video encoder',`<select name="encoder">${options({auto:'Auto · CPU',cpu:'CPU · libx264',qsv:'Intel Quick Sync',nvenc:'NVIDIA NVENC'},p.encoder || 'auto')}</select><small class="hint">Explicit hardware choices are compared with a short synthetic CPU encode. Failures fall back to CPU; benchmark representative footage on this computer.</small>`,true)}${formField('Caption font',`<select name="font"><option value="">Style default</option>${options(fonts,brand.font)}</select>`)}${formField('Brand accent',`<input name="accent" placeholder="#A4DC66" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.accent)}">`)}${formField('Caption text color',`<input name="text" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.text)}">`)}${formField('Fill color',`<input name="background" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.background)}">`)}${formField('Speaker positions',`<input name="positions" placeholder='{"Host":0.28,"Guest":0.72}' value="${escapeText(Object.keys(p.speaker_positions || {}).length ? JSON.stringify(p.speaker_positions) : '')}"><small class="hint">Use transcript speaker labels and horizontal positions from 0 to 1.</small>`,true)}<label class="check"><input type="checkbox" name="cleanup" ${p.cleanup ? 'checked' : ''}> Reduce background noise</label><label class="check"><input type="checkbox" name="push_in" ${p.push_in ? 'checked' : ''}> Add a gentle push-in</label></div><div class="form-footer"><button class="button dark" ${p.busy ? 'disabled' : ''}>Save render settings</button><small class="hint">Changed settings require a new render and review.</small></div></form><div class="form-footer">${button('purge','Delete local project','danger',p.busy)}</div>`;
+  const speakerLabels = [...new Set((p.segments || []).map(cue =>
+    typeof cue.speaker === 'string' ? cue.speaker.trim() : '').filter(Boolean))].slice(0,16);
+  // Sixteen distinct colors; the full palette stays above 4.5:1 against every built-in caption panel.
+  const speakerDefaults = ['#56B4E9','#E69F00','#009E73','#CC79A7','#F0E442','#6FC4F5','#5CD4B0','#D6B3FF',
+    '#F4A261','#E76F51','#E9C46A','#B8D8BA','#A8DADC','#F4A6C1','#CDB4DB','#FFC8A2'];
+  const speakerColors = brand.speaker_colors || {};
+  const speakerPaletteField = speakerLabels.length
+    ? `<section class="speaker-palette wide" aria-labelledby="speaker-colors-heading">
+        <div><h3 id="speaker-colors-heading">Speaker caption colors</h3>
+        <p class="hint">Choose a distinct caption color for each labeled speaker. Mixed-speaker overlaps stay neutral for readability.</p></div>
+        <div class="speaker-color-grid">${speakerLabels.map((speaker,index) =>
+          `<label class="speaker-color-row"><span>${escapeText(speaker)}</span>
+          <input type="color" data-speaker-color="${escapeText(speaker)}"
+            value="${escapeText(speakerColors[speaker] || speakerDefaults[index % speakerDefaults.length])}"
+            aria-label="Caption color for ${escapeText(speaker)}"></label>`).join('')}</div>
+      </section>`
+    : '<p class="hint wide">Add speaker labels to transcript cues to configure individual caption colors.</p>';
+  return `<form id="settings-form"><div class="form-grid">${formField('Editing style',`<select name="style">${options(styles,p.style)}</select>`)}${formField('Export format',`<select name="platform">${options(platforms,p.platform)}</select>`)}${formField('Canvas resolution',`<select name="resolution">${options({720:'720p',1080:'1080p',2160:'4K · source-supported'},p.resolution || 1080)}</select>`)}${formField('Framing',`<select name="framing">${options({contain:'Keep the full frame',crop:'Center crop',faces:'Face-guided crop',speaker:'Follow labeled speakers',split:'Two-speaker layout'},p.framing || 'contain')}</select>`)}${formField('Video encoder',`<select name="encoder">${options({auto:'Auto · CPU',cpu:'CPU · libx264',qsv:'Intel Quick Sync',nvenc:'NVIDIA NVENC'},p.encoder || 'auto')}</select><small class="hint">Explicit hardware choices are compared with a short synthetic CPU encode. Failures fall back to CPU; benchmark representative footage on this computer.</small>`,true)}${formField('Caption font',`<select name="font"><option value="">Style default</option>${options(fonts,brand.font)}</select>`)}${formField('Brand accent',`<input name="accent" placeholder="#A4DC66" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.accent)}">`)}${formField('Caption text color',`<input name="text" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.text)}">`)}${formField('Fill color',`<input name="background" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.background)}">`)}${speakerPaletteField}${formField('Speaker positions',`<input name="positions" placeholder='{"Host":0.28,"Guest":0.72}' value="${escapeText(Object.keys(p.speaker_positions || {}).length ? JSON.stringify(p.speaker_positions) : '')}"><small class="hint">Use transcript speaker labels and horizontal positions from 0 to 1.</small>`,true)}<label class="check"><input type="checkbox" name="cleanup" ${p.cleanup ? 'checked' : ''}> Reduce background noise</label><label class="check"><input type="checkbox" name="push_in" ${p.push_in ? 'checked' : ''}> Add a gentle push-in</label></div><div class="form-footer"><button class="button dark" ${p.busy ? 'disabled' : ''}>Save render settings</button><small class="hint">Changed settings require a new render and review.</small></div></form><div class="form-footer">${button('purge','Delete local project','danger',p.busy)}</div>`;
 }
 function review() {
   const c = current();
@@ -965,6 +982,11 @@ async function onSubmit(form, submitter) {
     case 'settings-form': {
       const brand = {};
       for (const key of ['font','accent','text','background']) if (data[key]) brand[key] = data[key];
+      const speaker_colors = {...(state.project?.brand?.speaker_colors || {})};
+      for (const input of form.querySelectorAll('[data-speaker-color]')) {
+        speaker_colors[input.dataset.speakerColor] = input.value;
+      }
+      if (Object.keys(speaker_colors).length) brand.speaker_colors = speaker_colors;
       const speaker_positions = data.positions ? JSON.parse(data.positions) : {};
       return editRequest({style:data.style,platform:data.platform,resolution:Number(data.resolution),framing:data.framing,encoder:data.encoder,brand,
         speaker_positions, cleanup:form.cleanup.checked, push_in:form.push_in.checked},'Render settings saved.');
