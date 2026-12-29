@@ -231,6 +231,14 @@ def duplicate_project(root, engine, project_id):
     new_id = uuid.uuid4().hex
     dest = Path(root) / new_id
     shutil.copytree(src, dest, symlinks=False)
+    # Edit-history snapshots belong to the original project id and must not
+    # be copied into a new project whose identity has changed.
+    copied_history = dest / ".clipops-history"
+    if copied_history.is_symlink():
+        shutil.rmtree(dest, ignore_errors=True)
+        raise ValueError("Refusing to duplicate a project with linked history.")
+    if copied_history.is_dir():
+        shutil.rmtree(copied_history)
     state_path = dest / "project.json"
     if not state_path.exists():  # fall back to engine's file name discovery
         candidates = list(dest.glob("*.json"))

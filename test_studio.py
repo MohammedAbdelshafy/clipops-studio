@@ -228,6 +228,50 @@ class DeskTests(unittest.TestCase):
             self.assertEqual(self.request('GET', path, **auth)[0], 403)
         self.assertEqual(list(self.root.glob('.delivery-*')), [])
 
+
+    def test_edit_history_get_and_post_routes_require_revision_and_confirmation(self):
+        auth = self.session()
+        base = f'/api/projects/{self.project_id}/edit-history'
+        with patch('studio.clipops_history.summary', return_value={
+            'project_id': self.project_id, 'revision': 'a' * 64,
+            'undo_count': 1, 'redo_count': 0, 'latest_undo': None,
+            'maximum_depth': 50, 'scope': 'editorial only', 'storage': 'private local project'
+        }) as summary:
+            status, _, body = self.request('GET', base, **auth)
+        if status != 200:
+            self.fail(f"History GET returned {status}: {body.decode('utf-8', 'replace')}")
+        self.assertEqual(json.loads(body)['revision'], 'a' * 64)
+        summary.assert_called_once_with(self.root, self.project_id)
+        headers = {**auth, 'Content-Type': 'application/json'}
+        self.assertEqual(self.request('POST', base+'/undo', json.dumps({
+            'confirm': False, 'revision': 'a' * 64}), **headers)[0], 400)
+        with patch('studio.clipops_history.restore', return_value={
+            'project': {'id': self.project_id}, 'direction': 'undo',
+            'undo_count': 0, 'redo_count': 1, 'revision': 'b' * 64,
+            'note': 'Restored safely'
+        }) as restore, patch('studio.studio_tools.schedule_project_autosave') as autosave:
+            status, _, body = self.request('POST', base+'/undo',
+                json.dumps({'confirm': True, 'revision': 'a' * 64}), **headers)
+        self.assertEqual(status, 200, body.decode('utf-8', 'replace'))
+        self.assertEqual(json.loads(body)['note'], 'Restored safely')
+        restore.assert_called_once_with(self.root, self.project_id, 'undo',
+                                        expected_revision='a' * 64)
+        autosave.assert_called_once_with(self.root, {'id': self.project_id})
+
+    def test_edit_history_rejects_while_project_worker_active(self):
+        auth = self.session()
+        headers = {**auth, 'Content-Type': 'application/json'}
+        with self.server.lock:
+            self.server.active.add(self.project_id)
+        try:
+            status, _, _ = self.request('POST',
+                f'/api/projects/{self.project_id}/edit-history/undo',
+                json.dumps({'confirm': True, 'revision': 'a' * 64}), **headers)
+            self.assertEqual(status, 409)
+        finally:
+            with self.server.lock:
+                self.server.active.discard(self.project_id)
+
     def test_destructive_action_requires_matching_project_name(self):
         status, _, _ = self.request('POST',f'/api/projects/{self.project_id}/purge',b'{"confirm_name":"elsewhere"}',
                                     **self.session(),**{'Content-Type':'application/json'})

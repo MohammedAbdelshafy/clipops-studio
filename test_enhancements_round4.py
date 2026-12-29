@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import clipops_archive
 import clipops_studio_tools as tools
@@ -72,7 +72,11 @@ class RoundFourToolTests(unittest.TestCase):
         self.assertEqual(json.dumps(self.project, sort_keys=True), before)
 
     def test_update_checker_is_report_only(self):
-        out = self.run_tool("update-check", options={"fetch": False})
+        # CI checkouts usually contain origin/main, while unpublished local
+        # feature branches may have no tracking ref. Fix the environment so
+        # this assertion tests the intended "not published" report state.
+        with patch.object(tools.update_mod, "_optional_git", return_value=None):
+            out = self.run_tool("update-check", options={"fetch": False})
         self.assertEqual(out["result"]["action_taken"], "none (report only)")
         self.assertNotIn("pull", out["result"]["action_taken"])
         self.assertEqual(out["result"]["tracking_status"], "not_published")

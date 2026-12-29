@@ -16,6 +16,8 @@ For the optional Astra 6.3 source-grounded editorial review workflow, see
 
 Run `./launch-studio` after installing the free local dependencies. [First test](docs/TRY_CLIPOPS.md) · [Pilot guide](PILOT.md) · [Offline-first fallbacks](docs/FREE_FALLBACKS.md) · [Evidence and limits](docs/RC_HARDENING_RESULTS.md).
 
+**Local MCP agent bridge (new, first implementation):** Connect Codex, Claude Code or another MCP client to the same private ClipOps project root over stdio. Agents can inspect timed transcripts/candidates, search speech, propose cuts, run editorial checks, and apply confirmed candidate/transcript edits with revision guards. It does not render, approve or publish. [Setup and safeguards](docs/MCP_AGENT_BRIDGE.md).
+
 **Desktop creative-review improvements (merged and locally testable):** In **Creative review**, use **Find source moments** to search the existing timestamped transcript in English or Arabic and preview selected in/out points. Use **Analyze visual scene changes** to inspect real frame transitions of that candidate using local FFmpeg. Nothing cuts or changes approvals until you apply and rerender the reviewed edit. [Implementation and constraints](docs/COMPETITIVE_UPGRADE_2026-11-20.md).
 
 > **Historical roadmap:** The Remotion generator documented below was scoped in October 2026 but is **not** in this repository. It is separate from the implemented FFmpeg pilot. Historical test claims refer to their recorded environments, not the current browser test.
