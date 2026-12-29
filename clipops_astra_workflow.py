@@ -23,7 +23,10 @@ class AstraClipOpsError(ValueError):
 
 
 def _read_project(project_dir):
-    root = Path(project_dir).expanduser().resolve(strict=True)
+    requested_root = Path(project_dir).expanduser()
+    if requested_root.is_symlink():
+        raise AstraClipOpsError("Linked project folders are not accepted")
+    root = requested_root.resolve(strict=True)
     if not root.is_dir():
         raise AstraClipOpsError("Select an existing ClipOps project folder")
     state_path = root / "project.json"
@@ -269,8 +272,14 @@ def main(argv=None):
     parser.add_argument("--out", required=True, help="New output directory outside the project folder")
     args = parser.parse_args(argv)
     try:
-        project = Path(args.project_dir).expanduser().resolve(strict=True)
-        out = Path(args.out).expanduser().resolve()
+        requested_project = Path(args.project_dir).expanduser()
+        if requested_project.is_symlink():
+            raise AstraClipOpsError("Linked project folders are not accepted")
+        project = requested_project.resolve(strict=True)
+        requested_out = Path(args.out).expanduser()
+        if requested_out.is_symlink():
+            raise AstraClipOpsError("Report output cannot be a linked directory")
+        out = requested_out.resolve()
         if out == project or project in out.parents:
             raise AstraClipOpsError("Report output must be outside the project folder")
         if out.exists() and (not out.is_dir() or any(out.iterdir())):
