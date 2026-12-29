@@ -138,3 +138,10 @@ html.depth-on .monitor:hover{box-shadow:0 28px 58px #0b211e24}
 .tool-artifacts{flex-wrap:wrap;gap:.55rem;margin:.7rem 0}
 .tool-artifacts .download{display:inline-flex;align-items:center;min-height:36px;padding:.45rem .7rem;border:1px solid var(--line,#2d3940);border-radius:.55rem;color:var(--text,#eef4f5);text-decoration:none}
 .tool-artifacts .download:hover{border-color:var(--accent,#b8f76f);color:var(--accent,#b8f76f)}
+
+/* Keep utility actions inside the viewport on narrow screens; allow a second row. */
+@media(max-width:640px){
+  .topbar{height:auto;min-height:49px;flex-wrap:wrap;align-items:flex-start;gap:7px;padding:8px 14px}
+  .crumb{flex:1 1 100%;min-width:0}
+  .topbar-helpers{width:100%;min-width:0;flex-wrap:wrap;justify-content:flex-start;gap:6px}
+}

@@ -170,8 +170,9 @@ def main():
             assert hero_box and hero_box['width'] > 180
             page.mouse.move(hero_box['x'] + 140, hero_box['y'] + 80)
             page.wait_for_timeout(150)
-            assert page.locator('.library-hero').evaluate(
-                "el => el.style.getPropertyValue('--depth-ry') !== ''")
+            page.wait_for_function(
+                "document.querySelector('.library-hero')?.style.getPropertyValue('--depth-ry') !== ''",
+                timeout=3000)
             depth.click()
             assert not page.evaluate("document.documentElement.classList.contains('depth-on')")
             page.get_by_role('button', name='Enable 3D depth motion').click()
@@ -246,15 +247,21 @@ def main():
             page.get_by_role('button', name='Preview safe edit').click()
             expect(page.get_by_role('heading', name='Edit preview — not applied')).to_be_visible()
             print('Creative quote bank and non-mutating edit preview passed', flush=True)
+            # A previous visual/edit preview can leave the shared modal open;
+            # explicitly dismiss it before changing inspector tabs.
+            if page.locator('#dialog').is_visible():
+                page.get_by_role('button', name='Close dialog').click()
+            expect(page.locator('#dialog')).not_to_be_visible()
             page.get_by_role('button',name='Transcript & captions').click()
             page.get_by_role('searchbox',name='Search transcript').fill('biography')
             expect(page.locator('.cue')).to_have_count(1)
             page.locator('[data-edit-cue]').first.click()
             caption = page.locator('#cue-form textarea')
-            caption.fill(caption.input_value() + ' Cut to the answer.')
+            caption.fill('The answer is clear.')
             page.get_by_role('button',name='Save caption').click()
             expect(page.locator('#dialog')).not_to_be_visible()
-            expect(page.locator('.cue p')).to_contain_text('Cut to the answer')
+            page.get_by_role('searchbox',name='Search transcript').fill('')
+            expect(page.locator('.cue p').filter(has_text='The answer is clear.').first).to_be_visible()
             page.get_by_role('button',name='Render settings').click()
             settings = page.locator('#settings-form')
             settings.locator('[name="resolution"]').select_option('720')
@@ -409,6 +416,17 @@ def main():
             expect(page.get_by_role('button', name='Toggle cinematic video backdrop')).to_be_disabled()
             seek_preview(page, 2.2)
             page.evaluate('window.scrollTo(0, 0)')
+            overflow = page.evaluate("""() => [...document.querySelectorAll('body *')].map(el => {
+              const r = el.getBoundingClientRect();
+              return {tag: el.tagName, id: el.id, class: String(el.className || '').slice(0, 100),
+                left: Math.round(r.left * 10) / 10, right: Math.round(r.right * 10) / 10,
+                width: Math.round(r.width * 10) / 10, scrollWidth: el.scrollWidth,
+                text: (el.innerText || '').slice(0, 70)};
+            }).filter(x => x.right > innerWidth + 1 || x.left < -1)
+              .sort((a, b) => b.right - a.right).slice(0, 25)""")
+            if not page.evaluate('document.documentElement.scrollWidth <= innerWidth'):
+                print('MOBILE OVERFLOW DIAGNOSTIC ' + json.dumps(overflow, ensure_ascii=True), flush=True)
+                page.screenshot(path=str(args.screenshots/'studio-mobile-diagnostic.png'))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert not page.evaluate("document.documentElement.classList.contains('depth-on')")
             page.screenshot(path=str(args.screenshots/'studio-mobile.png'))
