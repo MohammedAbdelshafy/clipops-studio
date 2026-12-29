@@ -108,6 +108,21 @@ class TestAstraClipOpsWorkflow(unittest.TestCase):
         with self.assertRaisesRegex(astra.AstraClipOpsError, "linked"):
             astra.build_review(self.project)
 
+    def test_project_root_symlink_rejected(self):
+        linked = self.base / "linked-project"
+        linked.symlink_to(self.project, target_is_directory=True)
+        with self.assertRaisesRegex(astra.AstraClipOpsError, "Linked project folders"):
+            astra.build_review(linked)
+
+    def test_report_output_symlink_rejected(self):
+        linked = self.base / "linked-report"
+        target = self.base / "real-report"
+        target.mkdir()
+        linked.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(SystemExit):
+            astra.main([str(self.project), "--out", str(linked)])
+        self.assertEqual(list(target.iterdir()), [])
+
     def test_report_directory_must_be_outside_project_and_empty(self):
         with self.assertRaises(SystemExit):
             astra.main([str(self.project), "--out", str(self.project / "nested")])

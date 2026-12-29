@@ -16,7 +16,9 @@ The command requires the existing immutable timed transcript. It reads the proje
 `project.json` and transcript revision, checks source duration and candidate bounds,
 reviews stored candidates, optionally adds non-overlapping heuristic transcript windows,
 checks verbatim quotes and structural transcript risks, then writes JSON and Markdown
-reports to a new/empty output folder **outside** the project.
+reports to a new/empty output folder **outside** the project. Linked project roots,
+project state, transcript revisions and output directories are rejected; report files
+must not be placed inside the project or overwrite an existing report.
 
 For a transcript-free visual-only project, continue using ClipOps' existing visual-only
 workflow; this tool does not invent speech, quotes or timestamps.
