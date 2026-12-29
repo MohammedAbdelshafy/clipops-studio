@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.cookies import SimpleCookie, CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,9 @@ import clipops_skill_checks
 import clipops_scene_review
 import pilot_caption_review
 import studio_delivery
+import clipops_studio_tools as studio_tools
+
+LOG = logging.getLogger('clipops.studio')
 from studio_preview import cloud_shell_origin, tailnet_origin, tailnet_login, devtunnel_origin
 
 ASSETS = Path(__file__).resolve().parent / 'studio'
@@ -158,6 +162,9 @@ class DeskServer(ThreadingHTTPServer):
             project['busy'] = project_id in self.active
             if project_id in self.worker_errors:
                 project['error'] = self.worker_errors[project_id]
+        project['eta'] = studio_tools.eta_for_project(project)
+        project['export_history'] = studio_tools.ExportHistory(self.root).list(project_id)
+        project['archived'] = project_id in studio_tools.ArchiveStore(self.root).archived_ids()
         return project
 
     def server_close(self):
@@ -330,9 +337,38 @@ class DeskHandler(BaseHTTPRequestHandler):
                      if p.suffix.lower() in VIDEO_TYPES and not p.is_symlink() and p.is_file())
             self._json(sorted(islice(files, 200)))
         elif path == '/api/projects':
-            self._json([project_view(p, False) for p in self.server.engine.list_projects(self.server.root)])
+            archived = studio_tools.ArchiveStore(self.server.root).archived_ids()
+            rows = []
+            for item in self.server.engine.list_projects(self.server.root):
+                row = project_view(item, False)
+                row['archived'] = item['id'] in archived
+                rows.append(row)
+            self._json(rows)
+        elif path == '/api/export-history':
+            self._json(studio_tools.ExportHistory(self.server.root).list())
         elif match := re.fullmatch(rf'/api/projects/({ID})', path):
             self._json(self.server.details(match[1]))
+        elif match := re.fullmatch(rf'/api/projects/({ID})/tool-files/(.+)', path):
+            project_id, relative = match.groups()
+            parts = relative.split('/')
+            if (len(relative) > 240 or any(part in ('', '.', '..') for part in parts)
+                    or any(chr(92) in part or ':' in part or any(ord(ch) < 32 for ch in part)
+                           for part in parts)):
+                raise RequestError(404, 'Tool artifact not found.')
+            project_root = self.server.root / project_id
+            raw_tool_root = project_root / '.clipops-tools'
+            if project_root.is_symlink() or raw_tool_root.is_symlink():
+                raise RequestError(404, 'Tool artifact not found.')
+            tool_root = raw_tool_root.resolve()
+            if not tool_root.is_relative_to(project_root.resolve()):
+                raise RequestError(404, 'Tool artifact not found.')
+            candidate = tool_root.joinpath(*parts)
+            if candidate.is_symlink() or not candidate.is_file():
+                raise RequestError(404, 'Tool artifact not found.')
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(tool_root):
+                raise RequestError(404, 'Tool artifact not found.')
+            self._file(resolved, 'tool-html' if resolved.suffix.lower() == '.html' else 'tool', resolved.name)
         elif match := re.fullmatch(rf'/api/projects/({ID})/({CLIP})/cuts', path):
             self._json(self.server.engine.suggest_cuts(self.server.root, match[1], match[2]))
         elif match := re.fullmatch(rf'/api/projects/({ID})/({CLIP})/visual', path):
@@ -367,6 +403,13 @@ class DeskHandler(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(prefix='.delivery-', dir=self.server.root) as temporary:
                 archive = Path(temporary) / 'approved-clips.zip'
                 studio_delivery.bundle_approved(self.server.engine, self.server.root, match[1], archive)
+                project = self.server.engine.get_project(self.server.root, match[1])
+                approved = [c['id'] for c in project.get('candidates', [])
+                            if c.get('rendered') and c.get('review') == 'approved']
+                studio_tools.ExportHistory(self.server.root).record(
+                    project_id=match[1], project_name=project.get('name', ''),
+                    preset=project.get('platform', 'reels'), profile='final',
+                    clip_ids=approved, files=['approved-clips.zip'])
                 self._file(archive, 'bundle', 'approved-clips')
         elif match := re.fullmatch(rf'/media/({ID})/(source|({CLIP})/(preview|webm|export|srt|vtt))', path):
             kind = match[4] or 'source'
@@ -397,9 +440,15 @@ class DeskHandler(BaseHTTPRequestHandler):
                     return
                 status = 206
                 extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
-            if kind in ('export', 'srt', 'vtt', 'bundle'):
-                extra.append(('Content-Disposition', f'attachment; filename="{clip_id}{path.suffix.lower()}"'))
-            media_type = 'application/zip' if kind == 'bundle' else MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')
+            if kind in ('export', 'srt', 'vtt', 'bundle', 'tool'):
+                extra.append(('Content-Disposition', f'attachment; filename="{Path(str(clip_id)).name}"'))
+            elif kind == 'tool-html':
+                extra.append(('Content-Disposition', f'inline; filename="{Path(str(clip_id)).name}"'))
+            tool_types = {'.zip': 'application/zip', '.ass': 'text/plain; charset=utf-8',
+                          '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+                          '.html': 'text/html; charset=utf-8'}
+            media_type = ('application/zip' if kind == 'bundle' else
+                          tool_types.get(path.suffix.lower(), MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')))
             self._headers(status, media_type, max(0, end - start + 1), extra)
             if self.command == 'HEAD':
                 return
@@ -583,7 +632,81 @@ class DeskHandler(BaseHTTPRequestHandler):
         finally:
             self.server.uploads.release()
 
+    def _tool(self, tool, project_id=None):
+        data = self._read_json()
+        if set(data) - {'preset', 'profile', 'clip_id', 'topic', 'title', 'cues',
+                        'count', 'min_seconds', 'max_seconds', 'duration',
+                        'encoder', 'save', 'hashtags', 'headlines',
+                        'text_color', 'background_color', 'delete_indexes',
+                        'delete_ranges', 'focal_x', 'focal_y', 'caption_style',
+                        'logo_corner', 'logo_w', 'logo_h', 'watermark',
+                        'watermark_text', 'watermark_final', 'fetch'}:
+            raise RequestError(400, 'Unknown tool option.')
+        project = clip = media = None
+        rendered = []
+        if project_id:
+            project = self.server.engine.get_project(self.server.root, project_id)
+            clip_id = data.pop('clip_id', None)
+            if clip_id:
+                clip = next((c for c in project.get('candidates', [])
+                             if c.get('id') == clip_id), None)
+                if clip is None:
+                    raise RequestError(404, 'Candidate not found.')
+            if tool in ('audio-qc', 'thumbnails'):
+                kind = 'export' if clip and clip.get('rendered') else 'source'
+                media = self.server.engine.get_media_path(
+                    self.server.root, project_id,
+                    clip_id=clip['id'] if kind == 'export' else None, kind=kind)
+            elif tool in ('reframe', 'proxy-generate', 'render-cache'):
+                media = self.server.engine.get_media_path(self.server.root, project_id, kind='source')
+            elif tool == 'approval-pack':
+                if not clip or not clip.get('rendered'):
+                    raise RequestError(400, 'Render the selected candidate before creating its approval pack.')
+                media = self.server.engine.get_media_path(
+                    self.server.root, project_id, clip_id=clip['id'], kind='export')
+            if tool == 'delivery-pack':
+                for c in project.get('candidates', []):
+                    if c.get('rendered') and c.get('review') == 'approved':
+                        rendered.append(self.server.engine.get_media_path(
+                            self.server.root, project_id, clip_id=c['id'], kind='export'))
+        self._json(studio_tools.run_tool(
+            tool, project=project, clip=clip, options=data,
+            root=self.server.root, media_path=media, rendered_paths=rendered))
+
     def _post(self, path):
+        if match := re.fullmatch(r'/api/tools/([a-z-]+)', path):
+            return self._tool(match[1])
+        if match := re.fullmatch(rf'/api/projects/({ID})/tools/([a-z-]+)', path):
+            return self._tool(match[2], match[1])
+        if match := re.fullmatch(rf'/api/projects/({ID})/(duplicate|archive|re-export)', path):
+            project_id, action = match.groups()
+            data = self._read_json()
+            with self.server.lock:
+                if project_id in self.server.active:
+                    raise RequestError(409, 'Wait for the current job to finish.')
+                if action == 'duplicate':
+                    return self._json(studio_tools.duplicate_project(
+                        self.server.root, self.server.engine, project_id), 201)
+                if action == 'archive':
+                    archived = data.get('archived') is True
+                    studio_tools.ArchiveStore(self.server.root).set_archived(project_id, archived)
+                    return self._json({'ok': True, 'archived': archived})
+                history = studio_tools.ExportHistory(self.server.root).list(project_id)
+                entry = next((h for h in history if h['id'] == data.get('history_id')), None)
+                if entry is None:
+                    raise RequestError(404, 'Export history entry not found.')
+                project = self.server.engine.get_project(self.server.root, project_id)
+                ids = [i for i in entry['clip_ids']
+                       if any(c['id'] == i for c in project.get('candidates', []))]
+                if not ids:
+                    raise RequestError(400, 'Those clips no longer exist in this project.')
+                if entry.get('preset') and entry['preset'] != project.get('platform'):
+                    self.server.engine.edit_project(
+                        self.server.root, project_id, platform=entry['preset'])
+                self.server.queue_job(project_id, len(ids), ids)
+                return self._json({'ok': True, 'queued_clip_ids': ids,
+                                   'preset': entry.get('preset'),
+                                   'note': 'Re-export queued with stored settings; review before delivery.'}, 202)
         if path == '/api/import-local':
             self._local_import()
             return
@@ -620,16 +743,23 @@ class DeskHandler(BaseHTTPRequestHandler):
                 if not data or set(data) - allowed:
                     raise RequestError(400, 'Unknown or missing editable field.')
                 engine.edit_project(root, project_id, **data)
+                # Debounced 30-second recovery snapshot after every accepted edit.
+                updated = engine.get_project(root, project_id)
+                studio_tools.schedule_project_autosave(root, updated)
             elif action == 'review':
                 if data.get('decision') not in ('assigned', 'approved', 'rejected') or not re.fullmatch(CLIP, str(data.get('clip_id', ''))):
                     raise RequestError(400, 'Choose a candidate and a valid review decision.')
                 engine.review_clip(root, project_id, data['clip_id'], data['decision'], data.get('editor', ''), rights=data.get('rights') is True)
+                updated = engine.get_project(root, project_id)
+                studio_tools.schedule_project_autosave(root, updated)
             elif action == 'review-caption':
                 if (set(data) != {'index', 'cue_key', 'reviewer'} or type(data['index']) is not int
                         or not isinstance(data['cue_key'], str) or not re.fullmatch(r'[0-9a-f]{64}', data['cue_key'])
                         or not isinstance(data['reviewer'], str)):
                     raise RequestError(400, 'Review one current caption with a named reviewer.')
                 engine.review_caption(root, project_id, data['index'], data['cue_key'], data['reviewer'])
+                updated = engine.get_project(root, project_id)
+                studio_tools.schedule_project_autosave(root, updated)
             elif action == 'render':
                 project = engine.get_project(root, project_id)
                 count, ids = data.get('render_count', 5), data.get('clip_ids')
@@ -649,6 +779,7 @@ class DeskHandler(BaseHTTPRequestHandler):
                 project = engine.get_project(root, project_id)
                 if data.get('confirm_name') != project['name']:
                     raise RequestError(400, 'Type the project name to confirm deletion.')
+                studio_tools.cancel_project_autosave(root, project_id)
                 engine.purge_project(root, project_id)
                 self.server.worker_errors.pop(project_id, None)
         self._json({'ok': True}, 202 if action in ('render', 'proxy') else 200)
@@ -673,15 +804,21 @@ class DeskHandler(BaseHTTPRequestHandler):
             # fault; close quietly instead of reporting a storage outage.
             self.close_connection = True
         except (RequestError, UploadError) as exc:
-            self._json({'error': str(exc)}, exc.status)
+            self._json(studio_tools.friendly_error(exc), exc.status)
         except FileNotFoundError:
-            self._json({'error': 'This project or artifact is unavailable.'}, 404)
+            self._json(studio_tools.friendly_error(
+                FileNotFoundError('This project or artifact is unavailable.')), 404)
         except PermissionError:
-            self._json({'error': 'This artifact requires approval and a passing technical check.'}, 403)
+            self._json(studio_tools.friendly_error(PermissionError(
+                'This artifact requires approval and a passing technical check.')), 403)
         except (ValueError, KeyError, TypeError, RuntimeError) as exc:
-            self._json({'error': self.server.safe_message(exc)}, 400)
+            LOG.exception('studio request failed')
+            self._json(studio_tools.friendly_error(
+                ValueError(self.server.safe_message(exc))), 400)
         except OSError:
-            self._json({'error': 'Local storage is unavailable. Check disk space and project access.'}, 500)
+            LOG.exception('studio storage failure')
+            self._json(studio_tools.friendly_error(OSError(
+                'Local storage is unavailable. Check disk space and project access.')), 500)
 
     do_GET = _handle
     do_HEAD = _handle

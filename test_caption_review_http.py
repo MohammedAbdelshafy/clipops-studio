@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from studio import DeskServer
 
@@ -50,8 +50,10 @@ class CaptionReviewHTTPTests(unittest.TestCase):
                         {**payload, 'cue_key': 'stale'}, {**payload, 'reviewer': 4}):
             self.assertEqual(self.request('POST', self.path, json.dumps(invalid), auth)[0], 400)
         self.engine.review_caption.assert_not_called()
-        self.assertEqual(self.request('POST', self.path, json.dumps(payload), auth)[0], 200)
+        with patch('studio.studio_tools.schedule_project_autosave') as autosave:
+            self.assertEqual(self.request('POST', self.path, json.dumps(payload), auth)[0], 200)
         self.engine.review_caption.assert_called_once_with(self.root, 'b' * 32, 3, 'a' * 64, 'Editor')
+        autosave.assert_called_once()
 
 
 if __name__ == '__main__':

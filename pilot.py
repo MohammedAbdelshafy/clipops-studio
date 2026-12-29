@@ -488,7 +488,7 @@ def edit_project(root, job_id, **updates):
         if "encoder" in updates:
             value = updates["encoder"]
             if value not in pilot_edit.ENCODERS:
-                raise ValueError("Choose auto, cpu, qsv or nvenc encoder")
+                raise ValueError("Choose auto, cpu, qsv, nvenc or videotoolbox encoder")
             new["encoder"] = value
         changed = any(state.get(k, False) != value for k, value in new.items())
         state.update(new)

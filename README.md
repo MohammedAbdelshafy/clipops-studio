@@ -1,5 +1,9 @@
 # ClipOps Studio
 
+For the optional Astra 6.3 source-grounded editorial review workflow, see
+[ASTRA_6_3_INDEX.md](ASTRA_6_3_INDEX.md) and [the workflow details](docs/ASTRA_6_3_WORKFLOW.md).
+
+
 **Current scope: supervised local video editing and clipping pilot.** The repository implements private MP4/MOV/MKV/WebM import, optional offline transcription or reviewed timed JSON, clip discovery, edits, FFmpeg rendering, captions, technical QC, and approval-gated MP4/SRT/VTT export. It also retains the independent image-batching lane. It does **not** provide production multi-user accounts, public video hosting, or verified hands-off social publishing.
 
 **Android hybrid Studio:** [Private full desktop-on-phone guide](docs/HYBRID_ANDROID_STUDIO.md). Open the same Studio UI from an Android APK using an owner-verified Tailscale laptop backend or account-gated Cloud Shell. Offline Pocket remains a trim-only backup. Backend connection, media transfer and project sync are not automatic.
