@@ -19,7 +19,7 @@ from clipops_cache import RenderCache, scene_key
 
 MAX_SEGMENTS = 150_000
 MAX_BEATS = 120
-MAX_CUTS = 2_000
+MAX_CUTS = 12
 _END_SENTENCE = re.compile(r'[.!?؟。…]["\'»”’)]*\s*\Z', re.UNICODE)
 _TOKEN = re.compile(r'[^\W_]+', re.UNICODE)
 
@@ -96,7 +96,20 @@ def _normalise_cuts(value: Any, start: float, end: float) -> list[tuple[float, f
         if a < start or b > end or b <= a:
             raise ValueError("Removed ranges must be ordered inside the selected source interval")
         rows.append((a, b))
-    return _merge_ranges(rows)
+    rows.sort()
+    cursor = start
+    kept = []
+    for cut_start, cut_end in rows:
+        if not cursor <= cut_start < cut_end <= end:
+            raise ValueError("Reviewed cuts must be disjoint and inside the selected source interval")
+        if cut_start > cursor:
+            kept.append((cursor, cut_start))
+        cursor = cut_end
+    if cursor < end:
+        kept.append((cursor, end))
+    if not kept or min(b - a for a, b in kept) < 0.25:
+        raise ValueError("Reviewed cuts must leave at least 0.25 seconds in every retained interval")
+    return rows
 
 
 def _kept_ranges(start: float, end: float,
