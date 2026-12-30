@@ -1286,6 +1286,7 @@ const TOOL_BUTTONS = [
   ['archive-restore','Backup + verify restore','Metadata and captions; no video duplication'],
   ['autosave','Save recovery snapshot','Local recovery copy; never auto-applied'],
   ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
+  ['storyboard','Build beat storyboard','Source-anchored beats with cached local frame previews'],
   ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
   ['config-logging','Config + logging','Local config and structured log'],
 ];
