@@ -44,6 +44,7 @@ import clipops_watermark as watermark_mod
 import clipops_archive as archive_mod
 import clipops_autosave as autosave_mod
 import clipops_cache as cache_mod
+import clipops_beats
 import clipops_update as update_mod
 import clipops_config as config_mod
 
@@ -52,7 +53,7 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -620,6 +621,75 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "artifact": _artifact(saved_path.parent, saved_path.name, "Download autosave recovery snapshot"),
                   "note": "Recovery is offered for inspection; it is never auto-applied over the active project."}
         summary = "Local recovery snapshot saved. Nothing was automatically restored."
+    elif tool == "storyboard":
+        if not media_path:
+            raise ValueError("Storyboard needs the original source file")
+        source = (project or {}).get("source") or {}
+        plan = clipops_beats.build_storyboard_plan(
+            (project or {}).get("segments", []) or [],
+            source_duration=source.get("duration"),
+            clip=clip,
+            source_name=str(source.get("name") or Path(media_path).name),
+        )
+        brand = (project or {}).get("brand") or {}
+        safe_brand = {
+            key: brand[key] for key in
+            ("font", "accent", "text", "background", "speaker_colors")
+            if key in brand
+        } if isinstance(brand, dict) else {}
+        render_settings = {
+            "preset": preset_name,
+            "profile": profile,
+            "style": (project or {}).get("style"),
+            "resolution": (project or {}).get("resolution"),
+            "framing": (project or {}).get("framing"),
+            "caption_style": options.get("caption_style", "bold_punch"),
+            "brand": safe_brand,
+        }
+        beat_cache = cache_mod.RenderCache(_tool_dir(root, project) / "beat-render-cache")
+        for beat in plan["beats"]:
+            beat["render_cache_fingerprint"] = clipops_beats.beat_render_cache_key(
+                media_path, beat, render_settings
+            )
+            beat["render_cache_stage"] = "fingerprint_ready_not_rendered"
+            beat["cache_dependencies"] = list(beat.get("transition_dependencies", []))
+            beat["cached_render_available"] = (
+                beat_cache.lookup(beat["render_cache_fingerprint"]) is not None
+            )
+        base = _tool_dir(root, project)
+        storyboard_root = base / "storyboards"
+        storyboard_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if storyboard_root.is_symlink() or not storyboard_root.resolve().is_relative_to(base.resolve()):
+            raise ValueError("Storyboard folder is not a safe project path")
+        directory = storyboard_root / plan["plan_id"]
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink() or not directory.resolve().is_relative_to(storyboard_root.resolve()):
+            raise ValueError("Storyboard output folder is not a safe project path")
+        preview = clipops_beats.write_storyboard(media_path, plan, directory)
+        result = {
+            "plan_id": plan["plan_id"],
+            "beat_count": preview["beat_count"],
+            "frame_count": preview["frame_count"],
+            "cached_frames": preview["cached_frames"],
+            "preview_failures": preview["preview_failures"],
+            "timeline_duration": plan["timeline_duration"],
+            "human_approval_required": plan["human_approval_required"],
+            "edits_applied": False,
+            "final_video_rendered": False,
+            "external_calls": 0,
+            "artifacts": [
+                _artifact(directory, "index.html", "Open storyboard review"),
+                _artifact(directory, "storyboard.json", "Download storyboard manifest"),
+            ],
+            "note": (
+                "Source stills and beat cache fingerprints only. No per-beat MP4 was rendered; "
+                "final export continues through the existing FFmpeg render, QC and approval path."
+            ),
+        }
+        summary = (
+            f"Storyboard created for {preview['beat_count']} beat(s), "
+            f"with {preview['frame_count']} local frame preview(s). Review required."
+        )
     elif tool == "render-cache":
         if not media_path:
             raise ValueError("Render cache lookup needs the original source file")
