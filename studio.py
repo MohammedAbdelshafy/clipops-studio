@@ -451,7 +451,8 @@ class DeskHandler(BaseHTTPRequestHandler):
                 extra.append(('Content-Disposition', f'inline; filename="{Path(str(clip_id)).name}"'))
             tool_types = {'.zip': 'application/zip', '.ass': 'text/plain; charset=utf-8',
                           '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
-                          '.html': 'text/html; charset=utf-8'}
+                          '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg',
+                          '.jpeg': 'image/jpeg', '.png': 'image/png'}
             media_type = ('application/zip' if kind == 'bundle' else
                           tool_types.get(path.suffix.lower(), MEDIA_TYPES.get(path.suffix.lower(), 'application/octet-stream')))
             self._headers(status, media_type, max(0, end - start + 1), extra)
@@ -662,7 +663,7 @@ class DeskHandler(BaseHTTPRequestHandler):
                 media = self.server.engine.get_media_path(
                     self.server.root, project_id,
                     clip_id=clip['id'] if kind == 'export' else None, kind=kind)
-            elif tool in ('reframe', 'proxy-generate', 'render-cache'):
+            elif tool in ('reframe', 'proxy-generate', 'render-cache', 'storyboard'):
                 media = self.server.engine.get_media_path(self.server.root, project_id, kind='source')
             elif tool == 'approval-pack':
                 if not clip or not clip.get('rendered'):
