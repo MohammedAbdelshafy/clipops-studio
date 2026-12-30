@@ -57,10 +57,10 @@ class BeatStoryboardTests(unittest.TestCase):
 
     def test_plan_splits_on_sentence_pause_and_removed_intervals(self):
         plan = self.plan({"id": "c01", "start": 0, "end": 8, "remove_ranges": [[3, 4]]})
-        self.assertEqual(len(plan["beats"]), 2)
+        self.assertEqual(len(plan["beats"]), 3)
         self.assertNotEqual(plan["beats"][0]["id"], plan["beats"][1]["id"])
-        self.assertEqual(plan["beats"][0]["source_end"], 3.0)
-        self.assertEqual(plan["beats"][1]["source_start"], 4.0)
+        self.assertEqual(plan["beats"][1]["source_end"], 3.0)
+        self.assertEqual(plan["beats"][2]["source_start"], 4.0)
 
     def test_partial_cut_is_flagged_not_silently_rewritten(self):
         plan = clipops_beats.build_storyboard_plan(
