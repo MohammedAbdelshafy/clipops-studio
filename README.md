@@ -30,6 +30,8 @@ Run `./launch-studio` after installing the free local dependencies. [First test]
 
 **Desktop creative-review improvements (merged and locally testable):** In **Creative review**, use **Find source moments** to search the existing timestamped transcript in English or Arabic and preview selected in/out points. Use **Analyze visual scene changes** to inspect real frame transitions of that candidate using local FFmpeg. Nothing cuts or changes approvals until you apply and rerender the reviewed edit. [Implementation and constraints](docs/COMPETITIVE_UPGRADE_2026-11-20.md).
 
+**Source-anchored beat storyboard (new, review-only):** In **Tools → Build beat storyboard**, turn a selected candidate's transcript into stable source-anchored beats, map them onto the shortened timeline after reviewed cuts, extract locally cached source-frame previews, and record per-beat render fingerprints plus transition dependencies. This addition does not render per-beat MP4s or replace the existing FFmpeg/QC/approval path. [Design, cache boundaries and regression tests](docs/BEAT_STORYBOARD.md).
+
 > **Historical roadmap:** The Remotion generator documented below was scoped in October 2026 but is **not** in this repository. It is separate from the implemented FFmpeg pilot. Historical test claims refer to their recorded environments, not the current browser test.
 
 ## Planned pipeline: layout (not in this repo yet)
