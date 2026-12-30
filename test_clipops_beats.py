@@ -62,6 +62,14 @@ class BeatStoryboardTests(unittest.TestCase):
         self.assertEqual(plan["beats"][1]["source_end"], 3.0)
         self.assertEqual(plan["beats"][2]["source_start"], 4.0)
 
+    def test_cut_ranges_match_editor_disjoint_and_minimum_keep_contract(self):
+        for cuts in ([[1.0, 2.0], [1.5, 2.5]], [[0.0, 9.9]]):
+            with self.subTest(cuts=cuts), self.assertRaises(ValueError):
+                self.plan({"id": "c01", "start": 0, "end": 10, "remove_ranges": cuts})
+        with self.assertRaises(ValueError):
+            self.plan({"id": "c01", "start": 0, "end": 10,
+                       "remove_ranges": [[1.0, 2.0]] * 13})
+
     def test_partial_cut_is_flagged_not_silently_rewritten(self):
         plan = clipops_beats.build_storyboard_plan(
             [{"start": 0, "end": 2, "text": "A complete thought."}],
