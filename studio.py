@@ -373,7 +373,7 @@ class DeskHandler(BaseHTTPRequestHandler):
             resolved = candidate.resolve()
             if not resolved.is_relative_to(tool_root):
                 raise RequestError(404, 'Tool artifact not found.')
-            self._file(resolved, 'tool-html' if resolved.suffix.lower() == '.html' else 'tool', resolved.name)
+            self._file(resolved, 'tool-html' if resolved.suffix.lower() == '.html' else ('tool-image' if resolved.suffix.lower() in ('.jpg', '.jpeg', '.png') else 'tool'), resolved.name)
         elif match := re.fullmatch(rf'/api/projects/({ID})/({CLIP})/cuts', path):
             self._json(self.server.engine.suggest_cuts(self.server.root, match[1], match[2]))
         elif match := re.fullmatch(rf'/api/projects/({ID})/({CLIP})/visual', path):
@@ -447,7 +447,7 @@ class DeskHandler(BaseHTTPRequestHandler):
                 extra.append(('Content-Range', f'bytes {start}-{end}/{size}'))
             if kind in ('export', 'srt', 'vtt', 'bundle', 'tool'):
                 extra.append(('Content-Disposition', f'attachment; filename="{Path(str(clip_id)).name}"'))
-            elif kind == 'tool-html':
+            elif kind in ('tool-html', 'tool-image'):
                 extra.append(('Content-Disposition', f'inline; filename="{Path(str(clip_id)).name}"'))
             tool_types = {'.zip': 'application/zip', '.ass': 'text/plain; charset=utf-8',
                           '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
