@@ -434,7 +434,16 @@ def write_storyboard(source: str | Path, plan: dict[str, Any], output_directory:
     frames.mkdir(mode=0o700, exist_ok=True)
     if frames.is_symlink() or not frames.resolve().is_relative_to(out):
         raise ValueError("Storyboard frame directory is not a safe project path")
-    cache = RenderCache(out / ".frame-cache")
+    cache_root = out / ".frame-cache"
+    if cache_root.is_symlink():
+        raise ValueError("Storyboard cache directory cannot be a symlink")
+    cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not cache_root.resolve().is_relative_to(out):
+        raise ValueError("Storyboard cache directory is not inside its project output")
+    cache_index = cache_root / "cache-index.json"
+    if cache_index.is_symlink():
+        raise ValueError("Storyboard cache index cannot be a symlink")
+    cache = RenderCache(cache_root)
     cached_frames = 0
     preview_failures = 0
 
