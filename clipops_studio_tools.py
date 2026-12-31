@@ -55,7 +55,7 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "storyboard", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "beat-preview", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -623,6 +623,75 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "artifact": _artifact(saved_path.parent, saved_path.name, "Download autosave recovery snapshot"),
                   "note": "Recovery is offered for inspection; it is never auto-applied over the active project."}
         summary = "Local recovery snapshot saved. Nothing was automatically restored."
+    elif tool == "beat-preview":
+        if not media_path:
+            raise ValueError("Beat preview rendering needs the original source file")
+        source = (project or {}).get("source") or {}
+        plan = clipops_beats.build_storyboard_plan(
+            (project or {}).get("segments", []) or [],
+            source_duration=source.get("duration"),
+            clip=clip,
+            source_name=str(source.get("name") or Path(media_path).name),
+        )
+        brand = (project or {}).get("brand") or {}
+        safe_brand = {
+            key: brand[key] for key in
+            ("font", "accent", "text", "background", "speaker_colors")
+            if key in brand
+        } if isinstance(brand, dict) else {}
+        preview_settings = {
+            "style": (project or {}).get("style") or "podcast",
+            "platform": (project or {}).get("platform") or "shorts",
+            "resolution": 720,
+            "framing": (project or {}).get("framing") or "contain",
+            "brand": safe_brand,
+            "speaker_positions": (project or {}).get("speaker_positions") or {},
+            "cleanup": bool((project or {}).get("cleanup", False)),
+            "push_in": False,
+            "encoder": options.get("encoder", "auto"),
+        }
+        source_digest = cache_mod.hash_file(media_path)
+        base = _tool_dir(root, project)
+        storyboard_root = base / "storyboards"
+        storyboard_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if storyboard_root.is_symlink() or not storyboard_root.resolve().is_relative_to(base.resolve()):
+            raise ValueError("Storyboard folder is not a safe project path")
+        directory = storyboard_root / plan["plan_id"]
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink() or not directory.resolve().is_relative_to(storyboard_root.resolve()):
+            raise ValueError("Storyboard output folder is not a safe project path")
+        previews = clipops_beats.render_beat_previews(
+            media_path, plan, (project or {}).get("segments", []) or [],
+            directory, preview_settings, source_sha256=source_digest,
+        )
+        preview = clipops_beats.write_storyboard(
+            media_path, plan, directory, source_sha256=source_digest,
+        )
+        result = {
+            "plan_id": plan["plan_id"],
+            **previews,
+            "frame_count": preview["frame_count"],
+            "cached_frames": preview["cached_frames"],
+            "preview_failures": preview["preview_failures"],
+            "timeline_duration": plan["timeline_duration"],
+            "human_approval_required": True,
+            "edits_applied": False,
+            "final_video_rendered": False,
+            "external_calls": 0,
+            "artifacts": [
+                _artifact(directory, "index.html", "Open beat preview review"),
+                _artifact(directory, "storyboard.json", "Download beat preview manifest"),
+            ],
+            "note": (
+                "Each beat is encoded separately by ClipOps' existing FFmpeg editor renderer and cached by "
+                "source, beat ranges and render settings. These are 720p review previews, not final deliverables; "
+                "they do not add HyperFrames motion graphics, change the project, approve clips or replace final QC."
+            ),
+        }
+        summary = (
+            f"Rendered {previews['rendered_count']} beat preview(s), reused {previews['cached_count']} cached preview(s), "
+            f"and encountered {previews['failure_count']} preview failure(s). Human review required."
+        )
     elif tool == "social-intel":
         if root is None or not isinstance(project, dict):
             raise ValueError("Daily social intelligence needs an open local project")
