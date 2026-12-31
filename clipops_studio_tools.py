@@ -47,6 +47,7 @@ import clipops_cache as cache_mod
 import clipops_beats
 import clipops_social_intel
 import clipops_local_ai
+import clipops_astra_workflow as astra_mod
 import clipops_update as update_mod
 import clipops_config as config_mod
 
@@ -55,7 +56,7 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "storyboard", "beat-preview", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "beat-preview", "astra-review", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -623,6 +624,63 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "artifact": _artifact(saved_path.parent, saved_path.name, "Download autosave recovery snapshot"),
                   "note": "Recovery is offered for inspection; it is never auto-applied over the active project."}
         summary = "Local recovery snapshot saved. Nothing was automatically restored."
+    elif tool == "astra-review":
+        if root is None or not isinstance(project, dict):
+            raise ValueError("Astra 6.3 review needs an open local project")
+        project_id = str(project.get("id", ""))
+        if not re.fullmatch(r"[a-f0-9]{32}", project_id):
+            raise ValueError("The current project ID is invalid")
+        project_dir = Path(root).expanduser().resolve() / project_id
+        if project_dir.is_symlink() or not project_dir.is_dir():
+            raise FileNotFoundError("Astra project folder is unavailable")
+        report_root = Path(root).expanduser().resolve() / ".clipops-astra-reports"
+        if report_root.is_symlink():
+            raise ValueError("Astra report root cannot be a symlink")
+        report_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not report_root.resolve().is_relative_to(Path(root).expanduser().resolve()):
+            raise ValueError("Astra report root escaped the private ClipOps directory")
+        project_reports = report_root / project_id
+        project_reports.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if project_reports.is_symlink() or not project_reports.resolve().is_relative_to(report_root.resolve()):
+            raise ValueError("Astra project report folder is not a safe local path")
+        report_directory = project_reports / uuid.uuid4().hex
+        report_directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+        report = astra_mod.build_review(
+            project_dir,
+            generated_count=max(0, min(8, int(options.get("generated_count", 5)))),
+        )
+        clipops_beats._atomic_write(
+            report_directory / "astra_clipops_review.json",
+            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\\n",
+        )
+        clipops_beats._atomic_write(
+            report_directory / "astra_clipops_review.md",
+            astra_mod.render_markdown(report),
+        )
+        result = {
+            "engine": report["engine"],
+            "decision": report["decision"],
+            "candidate_count": report["candidate_count"],
+            "human_review_required": True,
+            "project_files_modified": False,
+            "network_calls": False,
+            "model_calls": False,
+            "rendered": False,
+            "approval_granted": False,
+            "published": False,
+            "artifacts": [
+                _artifact(report_directory, "astra_clipops_review.md", "Open Astra 6.3 review"),
+                _artifact(report_directory, "astra_clipops_review.json", "Download Astra 6.3 JSON"),
+            ],
+            "note": (
+                "Deterministic transcript-evidence review only. The report is outside the project folder. "
+                "It does not mutate project data, call a model, render, approve or publish."
+            ),
+        }
+        summary = (
+            f"Astra 6.3 reviewed {report['candidate_count']} candidate(s): {report['decision']}. "
+            "Human editorial review is still required."
+        )
     elif tool == "beat-preview":
         if not media_path:
             raise ValueError("Beat preview rendering needs the original source file")
