@@ -6,7 +6,7 @@ It deliberately reuses `clipops_creative_review.py`, `clipops_moments.py` and
 
 ## Run in Studio or from the command line
 
-In the desktop app, open a project with an immutable timed transcript and choose **Tools → Astra 6.3 review**. Studio saves the Markdown and JSON report outside the project directory under the private ClipOps root. The action does not mutate project state, call a model, render, approve or publish.
+In the desktop app, open a project with an immutable timed transcript and choose **Tools → Astra 6.3 review**. Studio saves Markdown and JSON report artifacts under that project's private `.clipops-tools/astra-reports/` folder. This adds review artifacts only; it does not alter `project.json`, the transcript revision or the timeline. The action does not call a model, render, approve or publish. The command-line form continues to write to a new output folder outside the project directory.
 
 For a command-line run, use a private test or project folder:
 
