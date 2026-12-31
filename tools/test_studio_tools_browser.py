@@ -176,6 +176,12 @@ def main():
                         review_text = Path(download.value.path()).read_text(encoding="utf-8")
                         assert "# Astra 6.3" in review_text
                         assert "HUMAN REVIEW REQUIRED" in review_text
+                        with page.expect_download() as json_download:
+                            page.locator(".tool-artifacts a").filter(has_text="Download Astra 6.3 JSON").click()
+                        assert json_download.value.suggested_filename == "astra_clipops_review.json"
+                        json_report = json.loads(Path(json_download.value.path()).read_text(encoding="utf-8"))
+                        assert json_report["engine"] == "astra-6.3-clipops-review"
+                        assert json_report["guardrails"]["project_files_modified"] is False
                     elif tool == "social-intel":
                         with page.expect_popup() as popup:
                             page.locator(".tool-artifacts a").filter(has_text="Open daily social intelligence report").click()
