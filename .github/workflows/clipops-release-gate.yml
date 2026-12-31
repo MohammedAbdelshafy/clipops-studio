@@ -52,7 +52,7 @@ jobs:
         run: node --check studio/app.js
       - name: Check cross-platform shell installer syntax
         run: |
-          bash -n START_CLIPOPS.sh tools/install-clipops-macos.sh tools/install-local-ai-macos.sh tools/install-local-ai-wsl.sh tools/update-clipops-checkout.sh tools/install-social-intel-schedule-macos.sh
+          bash -n START_CLIPOPS.sh START_CLIPOPS_AUTOUPDATE.sh tools/install-clipops-macos.sh tools/install-local-ai-macos.sh tools/install-local-ai-wsl.sh tools/update-clipops-checkout.sh tools/install-social-intel-schedule-macos.sh
       - name: Run image-batch, video, export and review regressions
         env:
           CLIPOPS_ALLOW_PUBLISH: '0'
