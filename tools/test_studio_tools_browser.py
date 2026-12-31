@@ -166,6 +166,9 @@ def main():
                         print("BEAT_PREVIEW_RESULT " + json.dumps(beat_result, ensure_ascii=False), flush=True)
                         assert beat_result.get("failure_count") == 0, beat_result
                         assert beat_result.get("rendered_count", 0) + beat_result.get("cached_count", 0) == 2, beat_result
+                        assert beat_result.get("requested_framing") == "center"
+                        assert beat_result.get("preview_framing") == "contain"
+                        assert beat_result.get("framing_fallback_applied") is True
                         with page.expect_popup() as popup:
                             page.locator(".tool-artifacts a").filter(has_text="Open beat preview review").click()
                         beat_page = popup.value
