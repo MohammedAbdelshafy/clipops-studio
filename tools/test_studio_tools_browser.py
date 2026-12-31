@@ -101,13 +101,13 @@ def main():
                 page.goto(url + f"/#desk/{PROJECT_ID}")
                 expect(page.get_by_role("heading", name="Round Four UI Smoke")).to_be_visible(timeout=10000)
                 page.locator('button[data-tab="tools"]').click()
-                expect(page.locator("button[data-tool]")).to_have_count(29)
+                expect(page.locator("button[data-tool]")).to_have_count(31)
 
                 tools = [
                     "transcript-edit", "reframe", "caption-ass", "brand-check",
                     "proxy-generate", "approval-pack", "watermark-plan",
                     "archive-restore", "autosave", "render-cache",
-                    "update-check", "config-logging", "storyboard", "social-intel",
+                    "update-check", "config-logging", "storyboard", "social-intel", "local-ai",
                 ]
                 for tool in tools:
                     button = page.locator(f'button[data-tool="{tool}"]')
@@ -160,7 +160,7 @@ def main():
                     print(f"PASS {tool}: {summary[:150]}", flush=True)
 
                 assert not errors, errors
-                print("PASS Chromium: Tools tab, 14 live modules incl storyboard/social intelligence, artifacts and no page errors", flush=True)
+                print("PASS Chromium: Tools tab, 15 live modules incl storyboard/social intelligence/local AI status, artifacts and no page errors", flush=True)
         finally:
             server.shutdown()
             server.server_close()
