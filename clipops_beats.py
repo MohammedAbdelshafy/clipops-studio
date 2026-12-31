@@ -492,8 +492,53 @@ def render_beat_previews(
     for beat in plan["beats"]:
         if not isinstance(beat, dict) or not re.fullmatch(r"beat_[0-9a-f]{14}", str(beat.get("id", ""))):
             raise ValueError("Storyboard contains an invalid beat ID")
+        beat_start = _number(beat.get("source_start"), "beat source start")
+        beat_end = _number(beat.get("source_end"), "beat source end")
+        beat_segments = []
+        segment_fingerprint = []
+        for cue in segments:
+            if not isinstance(cue, dict):
+                continue
+            try:
+                cue_start = _number(cue.get("start"), "cue start")
+                cue_end = _number(cue.get("end"), "cue end")
+            except ValueError:
+                continue
+            if cue_end <= beat_start or cue_start >= beat_end or cue_end <= cue_start:
+                continue
+            beat_segments.append(cue)
+            normalized_cue = {
+                "start": round(cue_start, 3),
+                "end": round(cue_end, 3),
+                "text": " ".join(str(cue.get("text") or "").split()),
+                "speaker": str(cue.get("speaker") or ""),
+                "speaker_id": str(cue.get("speaker_id") or ""),
+            }
+            words = cue.get("words")
+            if isinstance(words, list):
+                normalized_words = []
+                for word in words:
+                    if not isinstance(word, dict):
+                        continue
+                    try:
+                        word_start = _number(word.get("start"), "word start")
+                        word_end = _number(word.get("end"), "word end")
+                    except ValueError:
+                        continue
+                    normalized_words.append({
+                        "id": str(word.get("id", word.get("word_id", ""))),
+                        "word": str(word.get("word", word.get("text", ""))),
+                        "start": round(word_start, 3),
+                        "end": round(word_end, 3),
+                    })
+                normalized_cue["words"] = normalized_words
+            segment_fingerprint.append(normalized_cue)
         key = beat_render_cache_key(
-            src, beat, {"renderer": "clipops-pilot-edit-v1", **settings},
+            src, beat, {
+                "renderer": "clipops-pilot-edit-v1",
+                "render_settings": settings,
+                "transcript_segments": segment_fingerprint,
+            },
             source_sha256=digest,
         )
         dirname = f'{beat["id"]}-{key[:16]}'
@@ -564,7 +609,7 @@ def render_beat_previews(
                     try:
                         output = temporary / "clip.mp4"
                         result = render_fn(
-                            src, output, start, end, segments,
+                            src, output, start, end, beat_segments,
                             remove_ranges=cuts,
                             **settings,
                         )
