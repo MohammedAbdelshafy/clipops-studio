@@ -10,7 +10,7 @@ if (-not $linuxPath -or $LASTEXITCODE -ne 0) {
 }
 $escaped = $linuxPath.Replace("'", "'\''")
 Write-Host 'Starting ClipOps locally. Open http://127.0.0.1:8765 in your Windows browser.'
-& wsl.exe --exec bash -lc "cd '$escaped' && bash ./START_CLIPOPS.sh"
+& wsl.exe --exec bash -lc "cd '$escaped' && bash ./START_CLIPOPS_AUTOUPDATE.sh"
 if ($LASTEXITCODE -ne 0) {
     throw "ClipOps exited with code $LASTEXITCODE. Check Python, FFmpeg and Ubuntu packages."
 }
