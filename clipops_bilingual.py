@@ -44,6 +44,60 @@ def check_rtl(cues):
     return {"ok": not issues, "issues": issues, "checked": len(cues)}
 
 
+def strip_bidi_controls(text):
+    """Remove embedded bidi controls; the renderer owns direction."""
+    return _BIDI_CONTROLS.sub("", str(text))
+
+
+def wrap_caption(text, *, max_line=MAX_LINE, max_lines=2):
+    """Wrap one caption into <=max_lines lines of <=max_line chars.
+
+    Never ends a line with a binding word (و/في/من/the/to...) when an
+    alternative break exists, and strips bidi controls first. Words longer
+    than max_line are kept whole on their own line (never split mid-word,
+    which would break Arabic glyph joining). Returns the wrapped string;
+    overflow beyond max_lines is appended to the last line so no text is
+    silently dropped — check_rtl will flag it as line_too_long.
+    """
+    words = strip_bidi_controls(text).split()
+    if not words:
+        return ""
+    lines, current = [], ""
+    for idx, word in enumerate(words):
+        candidate = f"{current} {word}".strip()
+        if len(candidate) <= max_line or not current:
+            current = candidate
+            continue
+        # Breaking here would end the line with current's last word; if it
+        # binds to what follows, pull it to the next line instead.
+        parts = current.split()
+        if len(parts) > 1 and parts[-1].strip(".,!?؟") in _NO_BREAK_AFTER:
+            lines.append(" ".join(parts[:-1]))
+            current = f"{parts[-1]} {word}"
+        else:
+            lines.append(current)
+            current = word
+        if len(lines) >= max_lines:
+            rest = " ".join(words[idx + 1:])
+            current = f"{current} {rest}".strip() if rest else current
+            break
+    if current:
+        lines.append(current)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
+    return "\n".join(lines)
+
+
+def wrap_cues(cues, *, max_line=MAX_LINE, max_lines=2):
+    """Return copies of cues with wrapped, bidi-clean text + RTL flag."""
+    out = []
+    for cue in cues:
+        text = wrap_caption(cue.get("text", ""), max_line=max_line,
+                            max_lines=max_lines)
+        out.append({**cue, "text": text, "rtl": is_arabic(text)})
+    return {"cues": out, "rtl_check": check_rtl(out)}
+
+
 def merge_bilingual(primary, secondary):
     """Pair cues by overlap; output text = primary line + secondary line,
     direction flagged per cue. Unpaired cues pass through, reported."""

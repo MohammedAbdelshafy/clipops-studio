@@ -1111,6 +1111,7 @@ const TOOL_BUTTONS = [
   ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
   ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
   ['config-logging','Config + logging','Local config and structured log'],
+  ['instruction-plan','Plan from instruction','Describe the edit; get editable steps'],
 ];
 function toolArtifacts(result) {
   const data = result?.result || {};
@@ -1141,7 +1142,8 @@ function toolsPanel() {
     ${formField('Transcript time ranges to delete (start,end seconds)',`<textarea id="tool-delete-ranges" rows="2" placeholder="e.g. 12.4, 13.2"></textarea>`)}
     ${formField('Focal X (0–1)',`<input id="tool-focal-x" type="number" min="0" max="1" step="0.01" value="0.5">`)}
     ${formField('Focal Y (0–1)',`<input id="tool-focal-y" type="number" min="0" max="1" step="0.01" value="0.5">`)}
-    ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}</div>
+    ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}
+    ${formField('Edit instruction (EN/AR)',`<input id="tool-instruction" maxlength="300" placeholder="Find strongest 10 moments, 30-60 second vertical clips, Arabic captions, export approved">`)}</div>
     ${progress}
     <div class="tool-grid">${grid}</div>
     <div class="actions">${button('template-save','Save current style as template','',state.toolBusy)}${button('shortcuts','Keyboard shortcuts')}</div>
@@ -1172,6 +1174,7 @@ async function runTool(tool) {
     focal_x:Number($('#tool-focal-x')?.value ?? 0.5),
     focal_y:Number($('#tool-focal-y')?.value ?? 0.5),
     watermark_text:$('#tool-watermark-text')?.value || 'PREVIEW',
+    instruction:$('#tool-instruction')?.value || '',
     fetch:true};
   state.toolBusy = tool; state.toolStartedAt = performance.now(); drawTab();
   updateToolProgress(tool);

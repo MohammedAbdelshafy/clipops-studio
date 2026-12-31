@@ -46,13 +46,15 @@ import clipops_autosave as autosave_mod
 import clipops_cache as cache_mod
 import clipops_update as update_mod
 import clipops_config as config_mod
+import clipops_instruction as instruction_mod
 
 TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "thumbnails", "posting", "moments", "broll", "bilingual",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "update-check", "config-logging")
+         "autosave", "render-cache", "update-check", "config-logging",
+         "instruction-plan")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -365,7 +367,10 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         summary = f"{len(items)} B-roll / punch-in suggestions."
     elif tool == "bilingual":
         cues = _cues(project, clip)
+        wrapped = bilingual.wrap_cues(cues)
         result = {"rtl": bilingual.check_rtl(cues),
+                  "wrapped_cues": wrapped["cues"],
+                  "wrapped_rtl_check": wrapped["rtl_check"],
                   "arabic_cues": sum(1 for c in cues if bilingual.is_arabic(c["text"])),
                   "checked": len(cues)}
         summary = f"{result['checked']} cues, {result['arabic_cues']} Arabic; RTL check done."
@@ -645,6 +650,10 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         result = {"config": config, "logging": "enabled",
                   "log_file": "clipops.log", "secrets_exposed": False}
         summary = "Local configuration loaded and structured logging enabled; secret environment values are not shown."
+    elif tool == "instruction-plan":
+        result = instruction_mod.parse_instruction(options.get("instruction", ""))
+        summary = (f"{len(result['operations'])} planned operation(s) — "
+                   "review before anything runs.")
     return {"tool": tool, "summary": summary, "result": result,
             "seconds": round(time.perf_counter() - started, 4)}
 

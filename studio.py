@@ -640,8 +640,12 @@ class DeskHandler(BaseHTTPRequestHandler):
                         'text_color', 'background_color', 'delete_indexes',
                         'delete_ranges', 'focal_x', 'focal_y', 'caption_style',
                         'logo_corner', 'logo_w', 'logo_h', 'watermark',
-                        'watermark_text', 'watermark_final', 'fetch'}:
+                        'watermark_text', 'watermark_final', 'fetch',
+                        'instruction'}:
             raise RequestError(400, 'Unknown tool option.')
+        if 'instruction' in data and (not isinstance(data['instruction'], str)
+                                      or len(data['instruction']) > 1000):
+            raise RequestError(400, 'Instruction must be text up to 1000 characters.')
         project = clip = media = None
         rendered = []
         if project_id:
@@ -811,7 +815,14 @@ class DeskHandler(BaseHTTPRequestHandler):
         except PermissionError:
             self._json(studio_tools.friendly_error(PermissionError(
                 'This artifact requires approval and a passing technical check.')), 403)
-        except (ValueError, KeyError, TypeError, RuntimeError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
+            # Expected user/input errors: one-line log, no traceback noise
+            # (and no transcript/project content in logs).
+            LOG.warning('studio request rejected: %s',
+                        self.server.safe_message(exc))
+            self._json(studio_tools.friendly_error(
+                ValueError(self.server.safe_message(exc))), 400)
+        except RuntimeError as exc:
             LOG.exception('studio request failed')
             self._json(studio_tools.friendly_error(
                 ValueError(self.server.safe_message(exc))), 400)

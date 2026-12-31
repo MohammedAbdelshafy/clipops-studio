@@ -12,11 +12,20 @@ from clipops_caption_qc import check_captions
 
 
 def _stamp(seconds, *, comma=True):
-    seconds = max(0.0, float(seconds))
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
+    # Round via total milliseconds so 59.9996s becomes 00:01:00,000,
+    # never the invalid 00:00:59,1000.
+    total_ms = int(round(max(0.0, float(seconds)) * 1000))
+    h, rem = divmod(total_ms, 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
     sep = "," if comma else "."
-    return f"{int(h):02d}:{int(m):02d}:{int(s):02d}{sep}{int(round((s % 1) * 1000)):03d}"
+    return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
+
+
+def _vtt_text(text):
+    """Escape WebVTT cue payload: &, <, > and the --> timing separator."""
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace("-->", "--&gt;"))
 
 
 def to_srt(cues):
@@ -27,7 +36,8 @@ def to_srt(cues):
 
 def to_vtt(cues):
     blocks = [f"{_stamp(c['start'], comma=False)} --> "
-              f"{_stamp(c['end'], comma=False)}\n{c['text']}" for c in cues]
+              f"{_stamp(c['end'], comma=False)}\n{_vtt_text(c['text'])}"
+              for c in cues]
     return "WEBVTT\n\n" + "\n\n".join(blocks) + "\n"
 
 

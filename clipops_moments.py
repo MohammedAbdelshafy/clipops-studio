@@ -13,6 +13,11 @@ from clipops_hooks import generate_hooks
 
 _KEYWORDS = ("secret", "mistake", "never", "always", "free", "save",
              "warning", "result", "step", "how", "why")
+# Egyptian/MSA hook words (heuristic only; matched as whole words).
+_AR_KEYWORDS = ("سر", "غلطة", "خطأ", "ازاي", "إزاي", "ليه", "لازم", "مهم",
+                "نتيجة", "تحذير", "أبدا", "أبداً", "دايما", "دائماً", "مجاني",
+                "وفر", "خطوة", "ازاى", "علشان", "عشان", "خلي بالك")
+_SENTENCE_END = (".", "!", "?", "؟", "…", "。")
 
 
 def _window_score(cues):
@@ -21,11 +26,35 @@ def _window_score(cues):
     duration = max(1.0, float(cues[-1]["end"]) - float(cues[0]["start"]))
     score = words / duration  # density = energy proxy
     # Bonuses normalized per 15s so longer windows don't win by accumulation.
-    bonus = 2 * text.count("?") + 1.5 * len(re.findall(r"\d+", text))
+    bonus = 2 * (text.count("?") + text.count("؟")) \
+        + 1.5 * len(re.findall(r"[\d٠-٩]+", text))
     low = text.lower()
     bonus += sum(1.0 for k in _KEYWORDS if re.search(rf"\b{k}\b", low))
+    bonus += sum(1.0 for k in _AR_KEYWORDS
+                 if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", text))
     score += bonus / max(1.0, duration / 15)
     return round(score, 3)
+
+
+def _signals(text):
+    """Human-readable reasons a window scored well (explainability)."""
+    reasons = []
+    questions = text.count("?") + text.count("؟")
+    if questions:
+        reasons.append(f"{questions} question(s) — hook/curiosity signal")
+    numbers = len(re.findall(r"[\d٠-٩]+", text))
+    if numbers:
+        reasons.append(f"{numbers} number(s) — concrete/specific claim")
+    low = text.lower()
+    hits = [k for k in _KEYWORDS if re.search(rf"\b{k}\b", low)]
+    hits += [k for k in _AR_KEYWORDS
+             if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", text)]
+    if hits:
+        reasons.append("strong words: " + ", ".join(hits[:6]))
+    words = len(text.split())
+    if words:
+        reasons.append(f"{words} words of spoken content")
+    return reasons or ["steady speech density"]
 
 
 def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
@@ -43,21 +72,59 @@ def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
                 continue
             # Prefer ~30s clips: slight penalty far from target length.
             score = _window_score(group) - abs(length - 30) * 0.02
+            # Sentence-boundary protection: prefer windows that start after
+            # a sentence ends (or at the first cue) and end on a sentence
+            # end, so clips do not cut meaning mid-sentence.
+            starts_clean = i == 0 or str(cues[i - 1]["text"]).rstrip() \
+                .endswith(_SENTENCE_END)
+            ends_clean = str(group[-1]["text"]).rstrip().endswith(_SENTENCE_END)
+            score += (0.35 if starts_clean else -0.35) \
+                + (0.35 if ends_clean else -0.35)
             windows.append({"start": round(start, 3),
                             "end": round(float(group[-1]["end"]), 3),
                             "score": round(score, 3),
+                            "starts_on_sentence": starts_clean,
+                            "ends_on_sentence": ends_clean,
                             "text": " ".join(str(c["text"]) for c in group)})
     windows.sort(key=lambda w: w["score"], reverse=True)
+    top = windows[0]["score"] if windows else 0.0
     picked = []
     for w in windows:
         if any(w["start"] < p["end"] and w["end"] > p["start"] for p in picked):
             continue
         hooks = generate_hooks(w["text"], count=1)["hooks"]
-        picked.append({**w, "hook": hooks[0]["text"] if hooks else "",
+        hook = hooks[0]["text"] if hooks else ""
+        excerpt = w["text"][:240]
+        picked.append({**w, "hook": hook,
+                       "rank": len(picked) + 1,
+                       "title": (hook or excerpt[:60]).strip(),
+                       "reason": "; ".join(_signals(w["text"])),
+                       "reasons": _signals(w["text"]),
+                       # Relative confidence within this transcript only —
+                       # NOT a viral/engagement prediction.
+                       "confidence": round(max(0.0, min(1.0,
+                                           w["score"] / top)), 3) if top > 0 else 0.0,
+                       "excerpt": excerpt,
+                       "editable": True,
+                       "status": "pending",
+                       "reject_reason": "" if (w["starts_on_sentence"]
+                                              and w["ends_on_sentence"])
+                       else "boundary may cut a sentence — review edges",
                        "format": "vertical 1080x1920 proposal"})
         if len(picked) >= count:
             break
-    picked.sort(key=lambda w: w["start"])
+    # Keep rank order (best first); start time is in each clip for timeline use.
     return {"clips": picked,
-            "method": "heuristics: word density + questions + numbers + keywords",
+            "method": "heuristics: word density + questions (EN/AR) + numbers "
+                      "+ EN/AR keywords + sentence-boundary protection; "
+                      "confidence is relative within this transcript, not a "
+                      "viral prediction",
             "seconds": round(time.perf_counter() - started, 6)}
+
+
+def rank_clips(clips, *, min_confidence=0.0, status=None):
+    """Filter/re-rank proposed clips (approve/reject workflow helper)."""
+    rows = [c for c in clips
+            if float(c.get("confidence", 0)) >= min_confidence
+            and (status is None or c.get("status", "pending") == status)]
+    return sorted(rows, key=lambda c: float(c.get("score", 0)), reverse=True)
