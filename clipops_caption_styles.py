@@ -11,15 +11,16 @@ STYLES = {
     "karaoke": ("Arial", 54, "&H00FFFFFF", "&H00000000", -1, 2, 260),
     "bold_punch": ("Arial Black", 64, "&H0000FFFF", "&H00000000", -1, 2, 300),
     "minimal": ("Arial", 40, "&H00FFFFFF", "&H80000000", 0, 2, 120),
-    "arabic_rtl": ("Geeza Pro", 54, "&H00FFFFFF", "&H00000000", -1, 3, 260),
+    "arabic_rtl": ("Noto Sans Arabic", 54, "&H00FFFFFF", "&H00000000", -1, 2, 260),
 }
 
 
 def _ass_time(seconds):
-    seconds = max(0.0, float(seconds))
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
-    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+    total_cs = int(round(max(0.0, float(seconds)) * 100))
+    h, rem = divmod(total_cs, 360_000)
+    m, rem = divmod(rem, 6_000)
+    sec, cs = divmod(rem, 100)
+    return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
 
 
 def _escape_ass(text):
@@ -50,11 +51,21 @@ def build_ass(cues, *, style="bold_punch", width=1080, height=1920):
              "Format: Layer, Start, End, Style, Text"]
     for cue in cues:
         text = _escape_ass(cue["text"]).replace("\n", r"\N")
-        if style == "karaoke" and cue.get("words"):
-            parts = []
-            for w in cue["words"]:
-                centis = max(1, int((float(w["end"]) - float(w["start"])) * 100))
-                parts.append(r"{\k%d}%s" % (centis, _escape_ass(w["word"])))
+        words = cue.get("words") or []
+        # Per-word \k runs split Arabic into independently shaped runs and
+        # break glyph joining; RTL/mixed cues stay plain (pilot path rule).
+        rtl = any("\u0590" <= ch <= "\u08ff" for ch in str(cue["text"]))
+        if style == "karaoke" and words and not rtl:
+            parts, cursor = [], float(cue["start"])
+            for w in words:
+                w_start, w_end = float(w["start"]), float(w["end"])
+                gap = int(round(max(0.0, w_start - cursor) * 100))
+                if gap:
+                    parts.append(r"{\k%d}" % gap)
+                centis = max(1, int(round((w_end - w_start) * 100)))
+                parts.append(r"{\k%d}%s" % (
+                    centis, _escape_ass(w.get("word", w.get("text", "")))))
+                cursor = max(cursor, w_end)
             text = " ".join(parts)
         lines.append(f"Dialogue: 0,{_ass_time(cue['start'])},"
                      f"{_ass_time(cue['end'])},ClipOps,{text}")

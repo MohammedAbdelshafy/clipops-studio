@@ -86,14 +86,24 @@ def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
                             "starts_on_sentence": starts_clean,
                             "ends_on_sentence": ends_clean,
                             "text": " ".join(str(c["text"]) for c in group)})
+    rejected = [{"start": w["start"], "end": w["end"],
+                 "reason": "near-empty transcript window"}
+                for w in windows if len(w["text"].split()) < 5]
+    windows = [w for w in windows if len(w["text"].split()) >= 5]
     windows.sort(key=lambda w: w["score"], reverse=True)
     top = windows[0]["score"] if windows else 0.0
     picked = []
     for w in windows:
         if any(w["start"] < p["end"] and w["end"] > p["start"] for p in picked):
             continue
-        hooks = generate_hooks(w["text"], count=1)["hooks"]
-        hook = hooks[0]["text"] if hooks else ""
+        arabic = sum(1 for ch in w["text"] if "\u0600" <= ch <= "\u06ff") > 10
+        if arabic:
+            # Never dress an Arabic clip in an invented English template:
+            # hook/title come from the source words themselves.
+            hook = re.split(r"(?<=[.!?؟])\s+", w["text"].strip())[0][:90]
+        else:
+            hooks = generate_hooks(w["text"], count=1)["hooks"]
+            hook = hooks[0]["text"] if hooks else ""
         excerpt = w["text"][:240]
         picked.append({**w, "hook": hook,
                        "rank": len(picked) + 1,
@@ -102,11 +112,18 @@ def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
                        "reasons": _signals(w["text"]),
                        # Relative confidence within this transcript only —
                        # NOT a viral/engagement prediction.
-                       "confidence": round(max(0.0, min(1.0,
+                       "relative_score": round(max(0.0, min(1.0,
                                            w["score"] / top)), 3) if top > 0 else 0.0,
                        "excerpt": excerpt,
+                       "confidence": None,
+                       "score_components": {
+                           "window_score": w["score"],
+                           "boundary_bonus": (0.35 if w["starts_on_sentence"] else -0.35)
+                           + (0.35 if w["ends_on_sentence"] else -0.35)},
                        "editable": True,
-                       "status": "pending",
+                       "status": "pending" if (w["starts_on_sentence"]
+                                               and w["ends_on_sentence"])
+                       else "needs_review",
                        "reject_reason": "" if (w["starts_on_sentence"]
                                               and w["ends_on_sentence"])
                        else "boundary may cut a sentence — review edges",
@@ -114,7 +131,7 @@ def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
         if len(picked) >= count:
             break
     # Keep rank order (best first); start time is in each clip for timeline use.
-    return {"clips": picked,
+    return {"clips": picked, "rejected": rejected[:10],
             "method": "heuristics: word density + questions (EN/AR) + numbers "
                       "+ EN/AR keywords + sentence-boundary protection; "
                       "confidence is relative within this transcript, not a "
@@ -125,6 +142,6 @@ def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
 def rank_clips(clips, *, min_confidence=0.0, status=None):
     """Filter/re-rank proposed clips (approve/reject workflow helper)."""
     rows = [c for c in clips
-            if float(c.get("confidence", 0)) >= min_confidence
+            if float(c.get("relative_score", c.get("confidence") or 0)) >= min_confidence
             and (status is None or c.get("status", "pending") == status)]
     return sorted(rows, key=lambda c: float(c.get("score", 0)), reverse=True)

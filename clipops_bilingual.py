@@ -9,12 +9,20 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 
 _ARABIC = re.compile(r"[\u0600-\u06FF]")
 _BIDI_CONTROLS = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # Words that should not end a line (they bind to what follows).
-_NO_BREAK_AFTER = {"و", "في", "من", "إلى", "على", "أن", "ما", "لا", "the", "a", "to", "of"}
+_NO_BREAK_AFTER = {"و", "في", "من", "إلى", "الى", "على", "علي", "أن", "ان", "ما", "لا",
+                   "عشان", "علشان", "بس", "يعني", "لما", "قبل", "the", "a", "to", "of"}
+_PUNCT = ".,!?؟،؛:»)\"'"
 MAX_LINE = 42
+
+
+def visual_len(text):
+    """Length ignoring combining marks (Arabic diacritics are zero-width)."""
+    return sum(1 for ch in str(text) if not unicodedata.combining(ch))
 
 
 def is_arabic(text):
@@ -33,11 +41,11 @@ def check_rtl(cues):
                            "detail": "strip LRM/RLM/embedding controls; "
                                      "renderer handles direction"})
         for line in text.split("\n"):
-            if len(line) > MAX_LINE:
+            if visual_len(line) > MAX_LINE:
                 issues.append({"index": i, "kind": "line_too_long",
-                               "detail": f"{len(line)} chars > {MAX_LINE}"})
+                               "detail": f"{visual_len(line)} visual chars > {MAX_LINE}"})
             words = line.split()
-            if words and words[-1].strip(".,!?؟") in _NO_BREAK_AFTER:
+            if words and words[-1].strip(_PUNCT) in _NO_BREAK_AFTER:
                 issues.append({"index": i, "kind": "bad_break",
                                "detail": f"line ends with binding word "
                                          f"{words[-1]!r}"})
@@ -65,13 +73,13 @@ def wrap_caption(text, *, max_line=MAX_LINE, max_lines=2):
     lines, current = [], ""
     for idx, word in enumerate(words):
         candidate = f"{current} {word}".strip()
-        if len(candidate) <= max_line or not current:
+        if visual_len(candidate) <= max_line or not current:
             current = candidate
             continue
         # Breaking here would end the line with current's last word; if it
         # binds to what follows, pull it to the next line instead.
         parts = current.split()
-        if len(parts) > 1 and parts[-1].strip(".,!?؟") in _NO_BREAK_AFTER:
+        if len(parts) > 1 and parts[-1].strip(_PUNCT) in _NO_BREAK_AFTER:
             lines.append(" ".join(parts[:-1]))
             current = f"{parts[-1]} {word}"
         else:

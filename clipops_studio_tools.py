@@ -252,12 +252,31 @@ def duplicate_project(root, engine, project_id):
 
 # --- tool dispatch (round 3 #1) ------------------------------------------
 def _cues(project, clip=None):
-    rows = project.get("segments", []) or []
-    if clip:
-        rows = [r for r in rows if float(r["end"]) > clip["start"]
-                and float(r["start"]) < clip["end"]]
-    return [{"start": float(r["start"]), "end": float(r["end"]),
-             "text": str(r.get("text", ""))} for r in rows]
+    """Cues for tools; clip-scoped cues are clamped and rebased to 0 so
+    sidecars (SRT/VTT/ASS) align with the exported clip file, not the
+    source timeline."""
+    rows = (project or {}).get("segments", []) or []
+    out = []
+    for r in rows:
+        start, end = float(r["start"]), float(r["end"])
+        words = r.get("words") or []
+        if clip:
+            if end <= clip["start"] or start >= clip["end"]:
+                continue
+            start = max(start, float(clip["start"])) - float(clip["start"])
+            end = min(end, float(clip["end"])) - float(clip["start"])
+            words = [{"word": w.get("word", w.get("text", "")),
+                      "start": max(0.0, float(w["start"]) - float(clip["start"])),
+                      "end": max(0.0, float(w["end"]) - float(clip["start"]))}
+                     for w in words
+                     if float(w["end"]) > clip["start"]
+                     and float(w["start"]) < clip["end"]]
+        cue = {"start": round(start, 3), "end": round(end, 3),
+               "text": str(r.get("text", ""))}
+        if words:
+            cue["words"] = words
+        out.append(cue)
+    return out
 
 
 def _words(project, clip=None):
@@ -465,14 +484,7 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         summary = (f"9:16 crop proposal {crop['width']}×{crop['height']} at "
                    f"x={crop['x']}, y={crop['y']}; {len(scenes.get('cuts', []))} scene transition(s).")
     elif tool == "caption-ass":
-        cues = _cues(project, clip)
-        raw_rows = (project or {}).get("segments", []) or []
-        for cue in cues:
-            source_row = next((row for row in raw_rows
-                               if float(row["start"]) == cue["start"]
-                               and float(row["end"]) == cue["end"]), None)
-            if source_row and source_row.get("words"):
-                cue["words"] = source_row["words"]
+        cues = _cues(project, clip)  # words already rebased with cues
         style = options.get("caption_style", "bold_punch")
         if style not in caption_styles.STYLES:
             raise ValueError(f"Choose one of {sorted(caption_styles.STYLES)}")

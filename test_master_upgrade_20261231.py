@@ -24,12 +24,14 @@ class MomentsExplainableTest(unittest.TestCase):
         result = propose_clips(cues, count=3)
         self.assertTrue(result["clips"])
         clip = result["clips"][0]
-        for field in ("rank", "title", "reason", "reasons", "confidence",
+        for field in ("rank", "title", "reason", "reasons", "relative_score",
                       "excerpt", "editable", "status", "starts_on_sentence",
                       "ends_on_sentence"):
             self.assertIn(field, clip)
         self.assertEqual(clip["rank"], 1)
-        self.assertTrue(0 < clip["confidence"] <= 1)
+        self.assertTrue(0 < clip["relative_score"] <= 1)
+        self.assertIsNone(clip["confidence"])  # no fake confidence
+        self.assertNotIn("nobody tells you", clip["title"])
         self.assertIn("not a", result["method"])  # no viral prediction
         self.assertTrue(rank_clips(result["clips"], min_confidence=0.5))
         self.assertEqual(rank_clips(result["clips"], status="approved"), [])
@@ -112,6 +114,40 @@ class InstructionPlanTest(unittest.TestCase):
         self.assertEqual(ops["aspect_ratio"]["value"], "9:16")
         with self.assertRaises(ValueError):
             parse_instruction("  ")
+
+
+class AuditP0FixTest(unittest.TestCase):
+    def test_clip_scoped_cues_rebased(self):
+        from clipops_studio_tools import _cues
+        project = {"segments": [
+            {"start": 100, "end": 104, "text": "قبل"},
+            {"start": 104, "end": 108, "text": "بعد"}]}
+        cues = _cues(project, {"start": 102, "end": 106})
+        self.assertEqual([(c["start"], c["end"]) for c in cues],
+                         [(0, 2), (2, 4)])
+
+    def test_ass_time_and_karaoke_rtl(self):
+        from clipops_caption_styles import _ass_time, build_ass
+        self.assertEqual(_ass_time(59.999), "0:01:00.00")
+        ass = build_ass([{"start": 5, "end": 7, "text": "ازاي تبدأ؟",
+                          "words": [{"text": "ازاي", "start": 5.8, "end": 6.2},
+                                    {"text": "تبدأ؟", "start": 6.2, "end": 7}]}],
+                        style="karaoke")
+        self.assertNotIn(r"{\k", ass)  # RTL shaping preserved
+
+    def test_srt_injection_and_validation(self):
+        from clipops_accessibility import to_srt, validate_cues
+        srt = to_srt([{"start": 0, "end": 2,
+                       "text": "hi\n\n99\n00:00:09,000 --> 00:00:10,000\nfake"}])
+        self.assertEqual(srt.count("-->"), 1)
+        with self.assertRaises(ValueError):
+            validate_cues([{"start": 2, "end": 1, "text": "x"}])
+
+    def test_vowelled_msa_visual_length(self):
+        from clipops_bilingual import visual_len, wrap_caption
+        text = "السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللهِ وَبَرَكَاتُهُ"
+        self.assertLess(visual_len(text), len(text))
+        self.assertEqual(wrap_caption(text, max_line=42), text)
 
 
 class SmokeTest(unittest.TestCase):

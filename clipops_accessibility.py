@@ -28,15 +28,40 @@ def _vtt_text(text):
             .replace(">", "&gt;").replace("-->", "--&gt;"))
 
 
+def _clean(text):
+    """Collapse blank lines so transcript text cannot inject fake cues."""
+    lines = [ln.strip() for ln in str(text).replace("\r", "\n").split("\n")]
+    return "\n".join(ln for ln in lines if ln).replace("-->", "-- >")
+
+
+def validate_cues(cues):
+    """Shared exporter validation: finite, ordered, positive-duration."""
+    import math
+    rows = list(cues)
+    prev_end = None
+    for i, c in enumerate(rows):
+        start, end = float(c["start"]), float(c["end"])
+        if not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end <= start:
+            raise ValueError(f"cue {i}: need finite 0 <= start < end")
+        if prev_end is not None and start < prev_end:
+            raise ValueError(f"cue {i}: overlaps or is out of order")
+        if not str(c.get("text", "")).strip():
+            raise ValueError(f"cue {i}: empty text")
+        prev_end = end
+    return rows
+
+
 def to_srt(cues):
-    blocks = [f"{i}\n{_stamp(c['start'])} --> {_stamp(c['end'])}\n{c['text']}"
+    cues = validate_cues(cues)
+    blocks = [f"{i}\n{_stamp(c['start'])} --> {_stamp(c['end'])}\n{_clean(c['text'])}"
               for i, c in enumerate(cues, 1)]
-    return "\n\n".join(blocks) + "\n"
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
 def to_vtt(cues):
+    cues = validate_cues(cues)
     blocks = [f"{_stamp(c['start'], comma=False)} --> "
-              f"{_stamp(c['end'], comma=False)}\n{_vtt_text(c['text'])}"
+              f"{_stamp(c['end'], comma=False)}\n{_vtt_text(_clean(c['text']))}"
               for c in cues]
     return "WEBVTT\n\n" + "\n\n".join(blocks) + "\n"
 
