@@ -41,6 +41,8 @@ class BeatStoryboardTests(unittest.TestCase):
         self.assertGreaterEqual(len(plan["beats"]), 2)
         self.assertEqual(plan["beats"][0]["anchor_id"], "w-hook")
         self.assertEqual(plan["beats"][0]["anchor_type"], "word")
+        self.assertEqual(plan["beats"][0]["visual_direction"]["motion_recipe"], "opening_phrase_reveal")
+        self.assertIn("Keep the original hook", plan["beats"][0]["visual_direction"]["what_moves"])
         self.assertTrue(all(beat["id"].startswith("beat_") for beat in plan["beats"]))
         self.assertFalse(plan["edits_applied"])
         self.assertFalse(plan["final_video_rendered"])
@@ -93,6 +95,14 @@ class BeatStoryboardTests(unittest.TestCase):
         key = clipops_beats.beat_render_cache_key(self.source, beat, {"caption": "bold"})
         changed = clipops_beats.beat_render_cache_key(self.source, beat, {"caption": "minimal"})
         self.assertNotEqual(key, changed)
+        changed_motion = dict(beat, visual_direction={
+            "motion_recipe": "opening_phrase_reveal",
+            "what_moves": "Use a different title reveal",
+        })
+        self.assertNotEqual(
+            key,
+            clipops_beats.beat_render_cache_key(self.source, changed_motion, {"caption": "bold"}),
+        )
         self.source.write_bytes(b"updated source bytes")
         changed_source = clipops_beats.beat_render_cache_key(self.source, beat, {"caption": "bold"})
         self.assertNotEqual(key, changed_source)
