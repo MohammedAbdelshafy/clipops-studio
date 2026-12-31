@@ -253,10 +253,15 @@ def build_report(rows: list[dict[str, Any]], feeds: list[dict[str, str]], genera
                 current_time = _dt(curr["snapshot_at"], generated_at.tzinfo)
                 hours = (current_time - previous_time).total_seconds() / 3600
                 if hours > 0:
+                    views_delta = (
+                        max(0, curr["views"] - prev["views"])
+                        if curr["views"] is not None and prev["views"] is not None
+                        else None
+                    )
                     deltas.append({
                         "platform": curr["platform"], "account": curr["account"],
                         "post_url": curr["post_url"],
-                        "views_delta": max(0, curr["views"] - prev["views"]),
+                        "views_delta": views_delta,
                         "interval_hours": round(hours, 2),
                     })
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -431,7 +436,11 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- Sample quality: {summary['sample_quality']}",
         ])
         for index, post in enumerate(summary["top_posts"], 1):
-            lines.append(f"{index}. {post['caption'][:120]} | {post['views']:,.0f} views | {post['url']}")
+            views_label = (
+                f"{post['views']:,.0f} views"
+                if post["views"] is not None else "views unavailable"
+            )
+            lines.append(f"{index}. {post['caption'][:120]} | {views_label} | {post['url']}")
     lines.extend(["", "## Evidence-based clipping tests"])
     for item in report["recommendations"]:
         lines.extend([
