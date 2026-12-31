@@ -173,8 +173,9 @@ def main():
                         with page.expect_download() as download:
                             page.locator(".tool-artifacts a").filter(has_text="Open Astra 6.3 review").click()
                         assert download.value.suggested_filename == "astra_clipops_review.md"
-                        review_text = download.value.path().read_text() if False else download.value.suggested_filename
-                        assert "astra_clipops_review" in review_text
+                        review_text = Path(download.value.path()).read_text(encoding="utf-8")
+                        assert "# Astra 6.3" in review_text
+                        assert "HUMAN REVIEW REQUIRED" in review_text
                     elif tool == "social-intel":
                         with page.expect_popup() as popup:
                             page.locator(".tool-artifacts a").filter(has_text="Open daily social intelligence report").click()
