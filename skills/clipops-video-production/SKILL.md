@@ -15,7 +15,7 @@ Use this skill when a user asks to produce, clip, edit, caption, storyboard, or 
 - Use the existing pilot, Studio, transcript-review, caption-review, FFmpeg, QC, history and approval modules. Do not create a parallel editing application.
 - All suggestions are proposals until the editor applies them. All delivery requires the existing named reviewer approval of the exact final bytes and rights confirmation.
 - Keep media local. Do not silently upload footage, call paid providers, publish, or send customer material to an external service.
-- Do not claim HyperFrames, Remotion, independent beat MP4 rendering, semantic visual search, or automatic active-speaker tracking is implemented unless the repository and a real test demonstrate it. The current final renderer is ClipOps' local FFmpeg path.
+- Do not claim HyperFrames/Remotion motion-graphics composition, semantic visual search, or automatic active-speaker tracking is implemented. ClipOps does render independent 720p beat preview MP4s through its existing FFmpeg editor renderer; these are not final deliverables or HyperFrames animations. The complete approved final renderer remains the normal ClipOps FFmpeg path.
 
 ## Inputs
 
@@ -55,9 +55,11 @@ If an essential parameter is absent, use the current project/platform defaults a
 2. Review `storyboard.json` and the local `index.html` artifact.
 3. Check every beat's stable ID, opening word/cue anchor, source interval, shortened timeline interval, local source-frame preview and motion suggestion.
 4. Inspect warnings for partially removed transcript cues, missing word-level anchors, missing frames and long single-cue beats.
-5. Treat the opening-phrase reveal as a conservative draft motion recipe, not scene understanding. Add B-roll only when the asset is local, rights-cleared and editor-approved.
-6. When cuts change, regenerate the storyboard. Confirm source anchors remain stable and edited timeline positions update.
-7. Do not describe frame-preview caching or render fingerprints as cached final video renders. The current storyboard action does not emit beat MP4s or animate a HyperFrames composition.
+5. Use **Tools → Render beat previews** to create independent 720p MP4/SRT/VTT previews for each beat. The action reuses the existing `pilot_edit.render` implementation and stores one fingerprinted bundle per beat.
+6. Review each beat preview in the storyboard page. A cache hit is valid only when its manifest and MP4/SRT/VTT sidecars are present and non-empty. Source, settings or transition-dependency changes invalidate affected beat bundles.
+7. Treat the opening-phrase reveal as a conservative draft motion recipe, not scene understanding. Add B-roll only when the asset is local, rights-cleared and editor-approved.
+8. When cuts change, regenerate the storyboard and beat previews. Confirm source anchors remain stable and edited timeline positions update.
+9. Beat MP4s remain review previews, not approved final output. They do not contain generated HyperFrames motion graphics or replace the complete candidate render, QC and exact-output approval path.
 
 ### 4. Render, inspect and revise
 
