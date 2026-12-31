@@ -510,8 +510,8 @@ def render_beat_previews(
             with serialised(lock_path):
                 manifest_path = target / "preview.json"
                 media_path = target / "clip.mp4"
-                srt_path = target / "captions.srt"
-                vtt_path = target / "captions.vtt"
+                srt_path = target / "clip.srt"
+                vtt_path = target / "clip.vtt"
                 if (target.is_dir() and not target.is_symlink()
                         and manifest_path.is_file() and not manifest_path.is_symlink()
                         and media_path.is_file() and not media_path.is_symlink()
@@ -598,8 +598,8 @@ def render_beat_previews(
                         raise RuntimeError("Beat preview promotion failed")
 
             beat["preview_video"] = f"beat-previews/{dirname}/clip.mp4"
-            beat["preview_srt"] = f"beat-previews/{dirname}/captions.srt"
-            beat["preview_vtt"] = f"beat-previews/{dirname}/captions.vtt"
+            beat["preview_srt"] = f"beat-previews/{dirname}/clip.srt"
+            beat["preview_vtt"] = f"beat-previews/{dirname}/clip.vtt"
             beat["preview_render_key"] = key
             beat["preview_cache_hit"] = hit
             beat["preview_render_status"] = "cached" if hit else "rendered"
