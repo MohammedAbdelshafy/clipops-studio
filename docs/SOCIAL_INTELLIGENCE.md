@@ -55,7 +55,7 @@ Both schedule a local, read-only report. A scheduled task does not itself connec
 
 ## Recommendations and operating policy
 
-The daily report summarizes median views, engagement/share/save rates and a directional retention indicator per account, post-level leaders, known snapshot deltas and suggested creative tests. It does not create a cross-platform winner score or claim secret knowledge of ranking algorithms.
+The daily report summarizes median views and engagement/share/save rates per account, post-level leaders, known snapshot deltas and suggested creative tests. Completion rate and average-watch ratio are reported separately and never share a baseline. It does not create a cross-platform winner score or claim secret knowledge of ranking algorithms.
 
 - Respect platform terms and official export permissions. Do not scrape private/gated endpoints.
 - Do not collect personal data from viewer accounts or comments.
