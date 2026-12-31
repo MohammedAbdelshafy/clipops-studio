@@ -192,6 +192,20 @@ class BeatStoryboardTests(unittest.TestCase):
         self.assertFalse(third["approved"])
         self.assertFalse(third["final_export"])
 
+        calls_before_transcript_change = len(calls)
+        revised_cues = self.cues()
+        revised_cues[0] = {
+            **revised_cues[0],
+            "text": "A revised opening hook with different caption text.",
+        }
+        fourth_plan = self.plan({"id": "c01", "start": 0, "end": 8, "remove_ranges": [[3, 4]]})
+        fourth = clipops_beats.render_beat_previews(
+            self.source, fourth_plan, revised_cues, output, settings, render_fn=fake_render
+        )
+        self.assertEqual(fourth["rendered_count"], 1)
+        self.assertEqual(fourth["cached_count"], first["beat_count"] - 1)
+        self.assertEqual(len(calls), calls_before_transcript_change + 1)
+
     def test_storyboard_preview_is_local_cached_and_html_escaped(self):
         plan = clipops_beats.build_storyboard_plan(
             [{"start": 0, "end": 2, "text": "<script>alert(1)</script> spoken words"}],
