@@ -84,6 +84,16 @@ If an essential parameter is absent, use the current project/platform defaults a
 4. Do not place customer footage, transcripts, API credentials or project paths in Git or the reusable skill.
 5. After completing a project, record measured timings and observed issues without turning unverified view/virality guesses into performance claims.
 
+### 7. Local AI assistance and daily platform intelligence
+
+1. Check **Tools → Local AI status** before invoking model-backed suggestions. The default local model is Ollama Qwen3.5-4B. If the service/model is absent, continue the deterministic offline workflow; never block editing on optional AI.
+2. Use **Tools → AI creative assistant** only after the transcript and selected candidate are reviewed. It receives a bounded clip transcript, returns alternative hooks/titles and source-anchored visual ideas, and must not be treated as a transcript correction, cut decision, factual verifier or approval.
+3. Reject any generated visual idea whose opening phrase cannot be found in the transcript. Check every hook, title, claim, language choice, pronunciation-sensitive wording, and visual instruction manually.
+4. For first-party performance review, use **Tools → Daily social intelligence**. Import authorized CSV/JSON exports from the private social-intelligence inbox. Compare posts only within the same platform/account. Preserve unavailable metrics as unknown and do not turn them into zero.
+5. Public YouTube RSS can identify new uploads from an explicitly configured watchlist; it does not provide performance analytics. Do not infer views, retention or reach from RSS.
+6. Keep the daily report read-only. Do not scrape gated/private endpoints, collect viewer personal data, schedule or publish posts, join campaigns, or send outreach.
+7. Local transcript inference remains on the loopback Ollama API. Do not upload footage, audio, faces, customer transcripts or credentials to a hosted/free model without a separate data-flow and consent review.
+
 ## Deliverables
 
 For the reviewed project, aim to provide:
