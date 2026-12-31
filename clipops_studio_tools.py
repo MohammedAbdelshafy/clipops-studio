@@ -643,12 +643,12 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         project_reports.mkdir(mode=0o700, parents=True, exist_ok=True)
         if project_reports.is_symlink() or not project_reports.resolve().is_relative_to(report_root.resolve()):
             raise ValueError("Astra project report folder is not a safe local path")
-        report_directory = project_reports / uuid.uuid4().hex
-        report_directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         report = astra_mod.build_review(
             project_dir,
             generated_count=max(0, min(8, int(options.get("generated_count", 5)))),
         )
+        report_directory = project_reports / uuid.uuid4().hex
+        report_directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         clipops_beats._atomic_write(
             report_directory / "astra_clipops_review.json",
             json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\\n",
