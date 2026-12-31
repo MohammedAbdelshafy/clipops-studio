@@ -61,7 +61,14 @@ If an essential parameter is absent, use the current project/platform defaults a
 8. When cuts change, regenerate the storyboard and beat previews. Confirm source anchors remain stable and edited timeline positions update.
 9. Beat MP4s remain review previews, not approved final output. They do not contain generated HyperFrames motion graphics or replace the complete candidate render, QC and exact-output approval path.
 
-### 4. Render, inspect and revise
+### 4. Astra 6.3 evidence review
+
+1. Use **Tools → Astra 6.3 review** when the project contains an immutable timed transcript.
+2. Review candidate evidence coverage, verbatim excerpts, structural warnings and the required human-review checklist.
+3. Treat heuristic candidates and evidence-coverage percentages as review prioritization only; they are not a virality prediction or editorial approval.
+4. The Astra report is saved outside the project folder and is read-only. It is not a media QC pass, rights clearance or publish permission.
+
+### 5. Render, inspect and revise
 
 1. Render through the existing ClipOps `pilot_edit.render` / project render path and approved project settings.
 2. Keep the platform preset, frame geometry, captions, speaker colors, crop/framing, audio cleanup and approved brand settings explicit.
@@ -69,7 +76,7 @@ If an essential parameter is absent, use the current project/platform defaults a
 4. Inspect the encoded media visually and by listening at normal speed. Automated checks do not establish story completeness, meaning, visual quality, consent or rights.
 5. On revision, change the source project through existing edit APIs, rerender and repeat QC. Never reuse stale approvals after any content-affecting change.
 
-### 5. Exact-output approval and delivery
+### 6. Exact-output approval and delivery
 
 1. Confirm every required caption cue received its individual review.
 2. Present the exact rendered output for a named reviewer.
