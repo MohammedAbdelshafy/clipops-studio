@@ -192,6 +192,9 @@ def generate_clip_ideas(
         "model": model,
         "stream": False,
         "think": False,
+        # Release the model shortly after generation so 16 GB laptops can
+        # reclaim memory before returning to FFmpeg/video editing.
+        "keep_alive": "30s",
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
