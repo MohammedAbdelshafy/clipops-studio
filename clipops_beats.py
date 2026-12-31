@@ -15,7 +15,11 @@ import re
 import subprocess
 from typing import Any
 
-from clipops_cache import RenderCache, scene_key
+from clipops_cache import hash_file
+from clipops_compat import serialised
+from PIL import Image
+import tempfile
+import uuid
 
 MAX_SEGMENTS = 150_000
 MAX_BEATS = 120
@@ -48,7 +52,7 @@ def _cue_identity(start: float, end: float, text: str, supplied: Any) -> str:
     return _stable_id("cue", f"{start:.3f}|{end:.3f}|{text}")
 
 
-def _word_anchor(row: dict[str, Any], cue_id: str) -> tuple[str, str]:
+def _word_anchor(row: dict[str, Any], cue_id: str, retained_ranges: list[tuple[float, float]]) -> tuple[str, str]:
     words = row.get("words")
     if not isinstance(words, list):
         return cue_id, "cue"
@@ -65,6 +69,10 @@ def _word_anchor(row: dict[str, Any], cue_id: str) -> tuple[str, str]:
         except ValueError:
             continue
         if start < cue_start - 0.05 or end > cue_end + 0.05 or end <= start:
+            continue
+        # Anchor only to a word that survives the reviewed cut list in full.
+        if not any(kept_start <= start and kept_end >= end
+                   for kept_start, kept_end in retained_ranges):
             continue
         supplied = word.get("id", word.get("word_id"))
         if isinstance(supplied, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", supplied):
@@ -205,14 +213,19 @@ def build_storyboard_plan(
         if cue_id in seen:
             cue_id = _stable_id("cue", f"{cue_id}|{start:.3f}|{end:.3f}|{text}")
         seen.add(cue_id)
+        visible_start, visible_end = max(start, clip_start), min(end, clip_end)
         anchor_id, anchor_type = _word_anchor(
-            {"start": start, "end": end, "words": item.get("words")}, cue_id)
+            {"start": visible_start, "end": visible_end, "words": item.get("words")},
+            cue_id, kept)
         rows.append({
-            "id": cue_id, "start": max(start, clip_start),
-            "end": min(end, clip_end), "source_start": start,
-            "source_end": end, "text": text,
+            "id": cue_id, "start": visible_start,
+            "end": visible_end, "source_start": visible_start,
+            "source_end": visible_end,
+            "transcript_source_start": start, "transcript_source_end": end,
+            "text": text,
             "anchor_id": anchor_id, "anchor_type": anchor_type,
             "partial_cut": any(start < b and end > a for a, b in cuts),
+            "partial_candidate_clip": start < clip_start or end > clip_end,
         })
     rows.sort(key=lambda row: (row["start"], row["end"], row["id"]))
 
@@ -242,7 +255,7 @@ def build_storyboard_plan(
         start = min(row["start"] for row in group)
         end = max(row["end"] for row in group)
         anchor_id = group[0]["anchor_id"]
-        beat_id = _stable_id("beat", anchor_id)
+        beat_id = _stable_id("beat", f"{anchor_id}|{start:.3f}|{end:.3f}")
         excerpt = " ".join(row["text"] for row in group)
         words = _TOKEN.findall(excerpt)
         visible = _map_visible_ranges(start, end, kept)
@@ -251,6 +264,8 @@ def build_storyboard_plan(
         warnings = []
         if any(row["partial_cut"] for row in group):
             warnings.append("A removed interval intersects a transcript cue; listen and verify the exact words.")
+        if any(row["partial_candidate_clip"] for row in group):
+            warnings.append("The candidate boundary trims a transcript cue; verify the opening and ending words.")
         if end - start > maximum:
             warnings.append("A single transcript cue exceeds the preferred beat duration; split only at reviewed word boundaries.")
         if any(row["anchor_type"] == "cue" for row in group):
@@ -264,7 +279,8 @@ def build_storyboard_plan(
             "text": excerpt,
             "source_start": round(start, 3),
             "source_end": round(end, 3),
-            "source_ranges": [[row["source_start"], row["source_end"]] for row in group],
+            "source_ranges": [[row["source_start"], row["source_end"]]
+                              for row in visible],
             "visible_ranges": visible,
             "timeline_start": visible[0]["timeline_start"],
             "timeline_end": visible[-1]["timeline_end"],
@@ -320,7 +336,8 @@ def build_storyboard_plan(
 
 
 def beat_render_cache_key(source: str | Path, beat: dict[str, Any], settings: dict[str, Any] | None = None,
-                          assets: list[str | Path] | None = None) -> str:
+                          assets: list[str | Path] | None = None,
+                          *, source_sha256: str | None = None) -> str:
     """Fingerprint one beat and its neighbors for dependency-aware render caches."""
     if not isinstance(beat, dict) or not isinstance(beat.get("id"), str) or not beat["id"]:
         raise ValueError("A beat with a stable ID is required")
@@ -348,7 +365,15 @@ def beat_render_cache_key(source: str | Path, beat: dict[str, Any], settings: di
         "transition_dependencies": dependencies,
         "settings": settings or {},
     }
-    return scene_key([source, *(assets or [])], payload)
+    source_digest = source_sha256 or hash_file(source)
+    if not re.fullmatch(r"[0-9a-f]{64}", source_digest):
+        raise ValueError("Source SHA-256 must be 64 lowercase hexadecimal characters")
+    asset_digests = [hash_file(asset) for asset in (assets or [])]
+    encoded = json.dumps({
+        "files": [source_digest, *asset_digests],
+        "settings": payload,
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _extract_frame(source: Path, timestamp: float, output: Path,
@@ -374,9 +399,37 @@ def _extract_frame(source: Path, timestamp: float, output: Path,
 
 
 def _atomic_write(path: Path, content: str) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(content, encoding="utf-8")
-    os.replace(temporary, path)
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="",
+            prefix=f".{path.name}.", suffix=".tmp",
+            dir=path.parent, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _valid_jpeg(path: Path) -> bool:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size < 4:
+            return False
+        with Image.open(path) as image:
+            if image.format != "JPEG":
+                return False
+            image.verify()
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _timestamp_for(beat: dict[str, Any]) -> float:
@@ -439,7 +492,8 @@ This is a review artifact only. It does not change the edit, render final video 
 
 
 def write_storyboard(source: str | Path, plan: dict[str, Any], output_directory: str | Path,
-                     *, ffmpeg: str = "ffmpeg") -> dict[str, Any]:
+                     *, ffmpeg: str = "ffmpeg",
+                     source_sha256: str | None = None) -> dict[str, Any]:
     """Write an offline HTML/JSON storyboard and cache one source still per beat."""
     src = Path(source).expanduser().resolve(strict=True)
     if not isinstance(plan, dict) or not isinstance(plan.get("beats"), list):
@@ -459,33 +513,53 @@ def write_storyboard(source: str | Path, plan: dict[str, Any], output_directory:
     cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not cache_root.resolve().is_relative_to(out):
         raise ValueError("Storyboard cache directory is not inside its project output")
-    cache_index = cache_root / "cache-index.json"
-    if cache_index.is_symlink():
-        raise ValueError("Storyboard cache index cannot be a symlink")
-    cache = RenderCache(cache_root)
+    source_digest = source_sha256 or hash_file(src)
+    if not re.fullmatch(r"[0-9a-f]{64}", source_digest):
+        raise ValueError("Source SHA-256 must be 64 lowercase hexadecimal characters")
     cached_frames = 0
     preview_failures = 0
 
     for beat in plan["beats"]:
+        if not isinstance(beat, dict) or not re.fullmatch(r"beat_[0-9a-f]{14}", str(beat.get("id", ""))):
+            raise ValueError("Storyboard contains an invalid beat ID")
         timestamp = _timestamp_for(beat)
+        if not math.isfinite(timestamp) or timestamp < 0:
+            raise ValueError("Storyboard contains an invalid frame timestamp")
         frame_settings = {
-            "kind": "clipops-storyboard-frame-v1",
+            "kind": "clipops-storyboard-frame-v2",
             "beat_id": beat["id"],
             "timestamp": round(timestamp, 3),
             "width": 480,
         }
-        key = scene_key([src], frame_settings)
+        encoded = json.dumps({
+            "source_sha256": source_digest,
+            "settings": frame_settings,
+        }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        key = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         filename = f'{beat["id"]}-{key[:14]}.jpg'
         frame_path = frames / filename
-
-        def render(target: Path, when=timestamp) -> None:
-            _extract_frame(src, when, target, ffmpeg=ffmpeg)
+        hit = False
 
         try:
-            final_path, hit, _ = cache.get_or_render([src], frame_settings, frame_path, render)
-            if not final_path.resolve().is_relative_to(out):
+            # Serialize one cache key at a time so concurrent Studio requests
+            # cannot read an incomplete JPEG or race to replace its final path.
+            with serialised(frame_path.with_suffix(".lock")):
+                hit = _valid_jpeg(frame_path)
+                if not hit:
+                    temporary = frames / f".{filename}.{uuid.uuid4().hex}.tmp.jpg"
+                    try:
+                        _extract_frame(src, timestamp, temporary, ffmpeg=ffmpeg)
+                        if not _valid_jpeg(temporary):
+                            raise RuntimeError("FFmpeg produced an invalid JPEG preview")
+                        os.chmod(temporary, 0o600)
+                        os.replace(temporary, frame_path)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                if not _valid_jpeg(frame_path):
+                    raise RuntimeError("Cached storyboard frame failed image validation")
+            if not frame_path.resolve().is_relative_to(out):
                 raise ValueError("Cached storyboard frame escaped the project output folder")
-            beat["visual_direction"]["still_preview"] = f"frames/{final_path.name}"
+            beat["visual_direction"]["still_preview"] = f"frames/{frame_path.name}"
             beat["frame_cache_key"] = key
             beat["frame_cache_hit"] = hit
             cached_frames += int(hit)
