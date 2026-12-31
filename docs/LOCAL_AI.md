@@ -14,11 +14,21 @@ Install the same model independently on Moe's Mac. Do not copy Ollama's model di
 
 ## Windows
 
-From the ClipOps repository:
+The editor's current Windows launcher starts ClipOps inside WSL2. The model must be installed inside that same Linux distribution so the editor can reach Ollama using Linux loopback:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install-local-ai.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\install-local-ai-wsl.ps1
 ```
+
+This wrapper calls `tools/install-local-ai-wsl.sh` inside the default WSL distribution. It installs Ollama there, binds to `127.0.0.1:11434`, pulls the 4B model and checks the 30 GiB file-size cap. It does not open an Ollama listener to the Windows LAN.
+
+For other native Windows applications that run outside WSL, install a separate native Ollama copy with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools/install-local-ai.ps1
+```
+
+The native-Windows and WSL Ollama installations have separate model stores and use separate disk space. Install only the runtime you intend to use.
 
 ## macOS
 
@@ -28,7 +38,7 @@ After one-time ClipOps setup:
 bash tools/install-local-ai-macos.sh
 ```
 
-The installer uses the local Ollama service on 127.0.0.1:11434, checks the installed model size against 30 GB and does not configure a public listener, hosted provider or API key.
+The installer uses the local Ollama service on 127.0.0.1:11434, checks the installed model size against 30 GB and does not configure a public listener, hosted provider or API key. Requests set a short 30-second idle lifetime so low-RAM desktops can reclaim memory after a creative-assist call.
 
 ## Studio workflows
 
