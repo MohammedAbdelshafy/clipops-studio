@@ -1112,6 +1112,9 @@ const TOOL_BUTTONS = [
   ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
   ['config-logging','Config + logging','Local config and structured log'],
   ['instruction-plan','Plan from instruction','Describe the edit; get editable steps'],
+  ['social-pack','Social pack','IG/FB/TikTok/Shorts copy EN+AR, safe zones'],
+  ['meta-pack','Meta pack','IG vs FB, cross-post list, dry-run manifest'],
+  ['loop-plan','Loop plan','Loop score + seamless crossfade plan'],
 ];
 function toolArtifacts(result) {
   const data = result?.result || {};
@@ -1143,7 +1146,9 @@ function toolsPanel() {
     ${formField('Focal X (0–1)',`<input id="tool-focal-x" type="number" min="0" max="1" step="0.01" value="0.5">`)}
     ${formField('Focal Y (0–1)',`<input id="tool-focal-y" type="number" min="0" max="1" step="0.01" value="0.5">`)}
     ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}
-    ${formField('Edit instruction (EN/AR)',`<input id="tool-instruction" maxlength="300" placeholder="Find strongest 10 moments, 30-60 second vertical clips, Arabic captions, export approved">`)}</div>
+    ${formField('Edit instruction (EN/AR)',`<input id="tool-instruction" maxlength="300" placeholder="Find strongest 10 moments, 30-60 second vertical clips, Arabic captions, export approved">`)}
+    ${formField('Locale for hashtags (optional)',`<input id="tool-locale" maxlength="80" placeholder="e.g. Cairo, Egypt">`)}
+    ${formField('Past metrics CSV (optional, learning loop)',`<textarea id="tool-metrics-csv" rows="3" placeholder="platform,clip,views,likes,comments,shares,saves,watch_through,hook_type,duration_s"></textarea>`)}</div>
     ${progress}
     <div class="tool-grid">${grid}</div>
     <div class="actions">${button('template-save','Save current style as template','',state.toolBusy)}${button('shortcuts','Keyboard shortcuts')}</div>
@@ -1175,13 +1180,18 @@ async function runTool(tool) {
     focal_y:Number($('#tool-focal-y')?.value ?? 0.5),
     watermark_text:$('#tool-watermark-text')?.value || 'PREVIEW',
     instruction:$('#tool-instruction')?.value || '',
+    locale:$('#tool-locale')?.value || '',
+    metrics_csv:$('#tool-metrics-csv')?.value || '',
     fetch:true};
   state.toolBusy = tool; state.toolStartedAt = performance.now(); drawTab();
   updateToolProgress(tool);
   state.toolTimer = setInterval(() => updateToolProgress(tool), 500);
+  const toolProjectId = state.project?.id || null;
   try {
     const url = state.project ? projectUrl('tools/' + tool) : '/api/tools/' + tool;
-    state.toolResult = await api(url, payload);
+    const toolOutcome = await api(url, payload);
+    if ((state.project?.id || null) !== toolProjectId) return;  // switched mid-run: drop stale result
+    state.toolResult = toolOutcome;
     const seconds = Number(state.toolResult.seconds);
     if (Number.isFinite(seconds) && seconds > 0) state.toolTimings[tool] = seconds;
     notice(state.toolResult.summary);
@@ -1206,6 +1216,7 @@ async function undoCaption() {
 }
 document.addEventListener('keydown', async event => {
   const typing = event.target.matches?.('input, textarea, select, [contenteditable]');
+  if ($('#dialog')?.open) return;  // no shortcuts, incl. undo, behind a modal
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !typing) {
     event.preventDefault(); try { await undoCaption(); } catch(error) { notifyError(error); } return;
   }

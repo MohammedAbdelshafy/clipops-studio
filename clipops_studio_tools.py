@@ -47,6 +47,7 @@ import clipops_cache as cache_mod
 import clipops_update as update_mod
 import clipops_config as config_mod
 import clipops_instruction as instruction_mod
+import clipops_social as social_mod
 
 TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "thumbnails", "posting", "moments", "broll", "bilingual",
@@ -54,7 +55,8 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
          "autosave", "render-cache", "update-check", "config-logging",
-         "instruction-plan")
+         "instruction-plan", "social-pack", "meta-pack",
+         "loop-plan")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -267,7 +269,7 @@ def _cues(project, clip=None):
             end = min(end, float(clip["end"])) - float(clip["start"])
             words = [{"word": w.get("word", w.get("text", "")),
                       "start": max(0.0, float(w["start"]) - float(clip["start"])),
-                      "end": max(0.0, float(w["end"]) - float(clip["start"]))}
+                      "end": max(0.0, min(float(w["end"]), float(clip["end"])) - float(clip["start"]))}
                      for w in words
                      if float(w["end"]) > clip["start"]
                      and float(w["start"]) < clip["end"]]
@@ -663,12 +665,73 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "log_file": "clipops.log", "secrets_exposed": False}
         summary = "Local configuration loaded and structured logging enabled; secret environment values are not shown."
     elif tool == "instruction-plan":
-        result = instruction_mod.parse_instruction(
-            options.get("instruction") or
-            "Find the strongest 3 moments, 30-60 second vertical clips, "
-            "Arabic captions, export approved clips")
+        # No silent default plan: empty instruction asks the user instead.
+        result = instruction_mod.parse_instruction(options.get("instruction"))
         summary = (f"{len(result['operations'])} planned operation(s) — "
                    "review before anything runs.")
+    elif tool in ("social-pack", "meta-pack", "loop-plan"):
+        title = options.get("title") or (clip or {}).get("title") or \
+            (project or {}).get("name", "Clip")
+        text = " ".join(c["text"] for c in _cues(project, clip))
+        duration = float(clip["end"] - clip["start"]) if clip else None
+        topic = str(options.get("topic", ""))[:200]
+        locale = str(options.get("locale", ""))[:80]
+        if tool == "social-pack":
+            result = social_mod.build_social_pack(
+                title=title, transcript=text, topic=topic, locale=locale,
+                duration_s=duration)
+            metrics_csv = options.get("metrics_csv") or ""
+            if metrics_csv:
+                if not isinstance(metrics_csv, str) or len(metrics_csv) > 200_000:
+                    raise ValueError("Metrics CSV must be text under 200 KB")
+                rows, errors = social_mod.parse_metrics_csv(metrics_csv)
+                result["learning_loop"] = social_mod.analyze_metrics(rows)
+                result["learning_loop"]["parse_errors"] = errors
+            summary = ("Social pack for 4 platforms (EN + Arabic copy, "
+                       "safe-zone validation). Nothing was posted.")
+        elif tool == "meta-pack":
+            result = social_mod.build_meta_pack(
+                title=title, transcript=text, topic=topic, locale=locale,
+                duration_s=duration)
+            summary = ("Meta pack: IG/FB variants, cross-post checklist, "
+                       "dry-run manifest (approval gate closed). "
+                       "Nothing was published.")
+        else:
+            cues = _cues(project, clip)
+            if not cues:
+                raise ValueError("Loop plan needs transcript cues for the clip")
+            score = social_mod.loop_score(cues, duration_s=duration)
+            try:
+                point = social_mod.find_loop_point(cues)
+            except ValueError:
+                point = None
+            crossfade = float(options.get("crossfade_s", 0.5))
+            command = None
+            if duration and duration >= 3:
+                command = social_mod.loop_render_command(
+                    "SOURCE", "loop-output.mp4", duration_s=duration,
+                    crossfade_s=crossfade)
+            result = {"score": score, "loop_point": point,
+                      "crossfade_s": crossfade,
+                      "render_command_plan": command, "rendered": False,
+                      "note": "Plan only by default; set render_loop with a "
+                              "rendered clip to write a loop file locally."}
+            if options.get("render_loop"):
+                if not media_path or not duration:
+                    raise ValueError("Loop render needs a rendered clip file")
+                directory = _tool_dir(root, project)
+                out = directory / "loop-output.mp4"
+                report = social_mod.render_loop(
+                    media_path, out, duration_s=duration,
+                    crossfade_s=crossfade)
+                result["rendered"] = True
+                result["render"] = {k: v for k, v in report.items()
+                                    if k != "output"}
+                result["artifact"] = _artifact(directory, out.name,
+                                               "Download loop render")
+            summary = (f"Loop score {score['loop_score']} (heuristic). "
+                       + ("Loop file rendered locally."
+                          if result["rendered"] else "Plan only."))
     return {"tool": tool, "summary": summary, "result": result,
             "seconds": round(time.perf_counter() - started, 4)}
 
