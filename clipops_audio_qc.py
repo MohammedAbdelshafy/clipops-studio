@@ -6,6 +6,8 @@ is unavailable — never a silent pass.
 """
 from __future__ import annotations
 
+from clipops_media_guard import MEDIA_INPUT_OPTIONS
+
 import json
 import logging
 from pathlib import Path
@@ -57,7 +59,7 @@ def analyze_audio(path, *, preset="reels", runner=subprocess.run):
         return {"ok": None, "skipped": True, "reason": reason,
                 "seconds": round(time.perf_counter() - started, 3)}
     result = runner(
-        [ffmpeg, "-v", "info", "-nostdin", "-i", str(path), "-vn",
+        [ffmpeg, "-v", "info", "-nostdin", *MEDIA_INPUT_OPTIONS, "-i", str(path), "-vn",
          "-af", f"loudnorm=I={p.loudness_i}:TP={p.loudness_tp}:LRA=11:print_format=json,"
                 "silencedetect=noise=-45dB:d=0.5",
          "-f", "null", "-"],

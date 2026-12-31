@@ -7,6 +7,8 @@ ffmpeg select/scene metadata when available.
 """
 from __future__ import annotations
 
+from clipops_media_guard import MEDIA_INPUT_OPTIONS
+
 import logging
 import re
 import shutil
@@ -49,7 +51,7 @@ def detect_scenes(path, *, threshold=0.4, runner=subprocess.run):
         return {"cuts": [], "skipped": True, "reason": "ffmpeg not found",
                 "seconds": 0.0}
     result = runner(
-        [ffmpeg, "-v", "info", "-nostdin", "-i", str(path), "-an",
+        [ffmpeg, "-v", "info", "-nostdin", *MEDIA_INPUT_OPTIONS, "-i", str(path), "-an",
          "-vf", f"select='gt(scene,{threshold})',metadata=print",
          "-f", "null", "-"],
         capture_output=True, timeout=300, stdin=subprocess.DEVNULL)
