@@ -685,11 +685,23 @@ def build_storyboard_html(plan: dict[str, Any]) -> str:
             f'<video controls preload="metadata" src="{html.escape(str(preview_video), quote=True)}"></video>'
             if preview_video else ""
         )
+        caption_links = []
+        for field, label in (("preview_srt", "SRT captions"), ("preview_vtt", "WebVTT captions")):
+            value = beat.get(field)
+            if isinstance(value, str) and value:
+                caption_links.append(
+                    f'<a href="{html.escape(value, quote=True)}" download>{label}</a>'
+                )
+        caption_downloads = (
+            '<p class="preview-links">' + " · ".join(caption_links) + "</p>"
+            if caption_links else ""
+        )
         warnings = "".join(f"<li>{html.escape(str(w))}</li>" for w in beat.get("warnings", []))
         cards.append(f"""
         <article class="beat">
           <header><strong>{html.escape(beat["id"])}</strong><span>{beat["timeline_start"]:.3f}–{beat["timeline_end"]:.3f}s on edited timeline</span></header>
           {video}
+          {caption_downloads}
           {image}
           <p class="spoken" dir="auto">{html.escape(beat["text"])}</p>
           <dl><dt>Opening anchor</dt><dd>{html.escape(beat["anchor_id"])}</dd>
@@ -715,6 +727,7 @@ h1{{font-size:24px}}.intro{{color:#aab4c2;max-width:760px}}
 header{{display:flex;justify-content:space-between;gap:12px;align-items:center;color:#aab4c2;font-size:12px}}
 header strong{{color:#fff;font-size:14px}}img,video{{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;background:#080a0d;border-radius:8px;margin:12px 0}}
 .spoken{{font-size:17px;white-space:pre-wrap;overflow-wrap:anywhere}}
+.preview-links{{font-size:12px;margin:0 0 12px}}.preview-links a{{color:#a5d3ff}}
 dl{{display:grid;grid-template-columns:110px 1fr;gap:5px 10px;font-size:12px;color:#aab4c2}}
 dt{{color:#d9e1eb}}dd{{margin:0;overflow-wrap:anywhere}}code{{font-size:11px}}
 .status{{border-top:1px solid #303a48;padding-top:10px;color:#92c8b2;font-size:12px}}
