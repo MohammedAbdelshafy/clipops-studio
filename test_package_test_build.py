@@ -18,7 +18,7 @@ class ReviewPackageTests(unittest.TestCase):
         self.root = Path(self.temp.name) / 'repo'
         self.root.mkdir()
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        for name in ('studio.py', 'pilot.py', 'pilot_edit.py', 'START_CLIPOPS.sh',
+        for name in ('studio.py', 'pilot.py', 'pilot_edit.py', 'START_CLIPOPS.sh', 'START_CLIPOPS_AUTOUPDATE.sh',
                      'studio/app.js', 'studio/index.html', 'studio/studio.css',
                      'tools/Update-ClipOpsCheckout.ps1', 'tools/install-clipops-macos.sh', 'tools/update-clipops-checkout.sh', 'tools/install-local-ai-wsl.sh', 'tools/install-local-ai-wsl.ps1', 'LICENSE', 'skills/vendor/LICENSE',
                      'skills/vendor/NOTICE', '.env.secret', 'private.mp4'):
@@ -41,6 +41,7 @@ class ReviewPackageTests(unittest.TestCase):
             prefix = builder.ARCHIVE_PREFIX + '/'
             names = set(archive.namelist())
             self.assertIn(prefix + 'tools/Update-ClipOpsCheckout.ps1', names)
+            self.assertIn(prefix + 'START_CLIPOPS_AUTOUPDATE.sh', names)
             self.assertIn(prefix + 'tools/install-clipops-macos.sh', names)
             self.assertIn(prefix + 'tools/update-clipops-checkout.sh', names)
             self.assertIn(prefix + 'tools/install-local-ai-wsl.sh', names)
