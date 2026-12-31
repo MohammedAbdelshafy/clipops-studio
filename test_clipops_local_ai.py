@@ -62,8 +62,12 @@ class LocalAITests(unittest.TestCase):
             {"start": 4, "end": 5, "text": "The conclusion is clear"},
         ]
         with patch.object(local_ai, "check_status", return_value=status), \
-             patch.object(local_ai, "_request", return_value=response):
+             patch.object(local_ai, "_request", return_value=response) as request:
             result = local_ai.generate_clip_ideas(segments)
+        payload = request.call_args.args[1]
+        self.assertEqual(payload["keep_alive"], "30s")
+        self.assertFalse(payload["think"])
+        self.assertEqual(payload["options"]["num_ctx"], 4096)
         self.assertEqual(len(result["hooks"]), 3)
         self.assertEqual(len(result["titles"]), 3)
         self.assertEqual(len(result["visual_beats"]), 3)
