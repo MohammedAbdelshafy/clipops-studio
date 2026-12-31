@@ -38,6 +38,8 @@ Run `./launch-studio` after installing the free local dependencies. [First test]
 
 **Cross-platform handoff:** Moe can clone the shared branch on macOS, install local dependencies and the same model independently, and fast-forward the code without sharing source footage or local project roots. [Windows/macOS setup and safe update workflow](docs/SHARING_WITH_MOE.md).
 
+**Free-first provider strategy:** documents the current Zapier, Cloudflare, OpenRouter, Hugging Face, NVIDIA, Metricool and ClippingAlpha fit and usage boundaries. Local editing never depends on a cloud account. [Provider matrix and no-cost architecture](docs/PROVIDER_STRATEGY.md).
+
 > **Historical roadmap:** The Remotion generator documented below was scoped in October 2026 but is **not** in this repository. It is separate from the implemented FFmpeg pilot. Historical test claims refer to their recorded environments, not the current browser test.
 
 ## Planned pipeline: layout (not in this repo yet)
