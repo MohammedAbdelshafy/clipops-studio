@@ -36,7 +36,7 @@ Run `./launch-studio` after installing the free local dependencies. [First test]
 
 **Daily social intelligence:** Import official platform or Metricool CSV/JSON exports, optionally watch public YouTube channel RSS, and generate private JSON/Markdown/HTML reports with per-platform baselines and measured snapshot changes. Windows Task Scheduler and macOS LaunchAgent installers are included. No auto-publishing or private-platform scraping. [Import format, scheduling and limits](docs/SOCIAL_INTELLIGENCE.md).
 
-**Astra 6.3 desktop review:** Use **Tools → Astra 6.3 review** on a project with an immutable timed transcript. Studio produces a deterministic evidence report outside the project directory; it does not call a hosted model, modify the edit, render, approve or publish. The command-line report workflow remains available. [Astra 6.3 workflow and evidence rules](docs/ASTRA_6_3_WORKFLOW.md).
+**Astra 6.3 desktop review:** Use **Tools → Astra 6.3 review** on a project with an immutable timed transcript. Studio produces a deterministic evidence report in the project's private `.clipops-tools/astra-reports/` artifact folder; it does not modify project state or the timeline, call a hosted model, render, approve or publish. The command-line report workflow remains available. [Astra 6.3 workflow and evidence rules](docs/ASTRA_6_3_WORKFLOW.md).
 
 **Cross-platform handoff:** Moe can clone the shared branch on macOS, install local dependencies and the same model independently, and fast-forward the code without sharing source footage or local project roots. [Windows/macOS setup and safe update workflow](docs/SHARING_WITH_MOE.md).
 
