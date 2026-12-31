@@ -269,10 +269,15 @@ def build_storyboard_plan(
             "timeline_start": visible[0]["timeline_start"],
             "timeline_end": visible[-1]["timeline_end"],
             "visual_direction": {
-                "status": "needs_review",
+                "status": "draft_proposal",
+                "motion_recipe": "opening_phrase_reveal",
                 "still_preview": None,
-                "what_moves": "Not authored yet. Add an approved motion direction after reviewing the source frame.",
-                "asset_notes": "",
+                "what_moves": (
+                    f'Reveal the opening phrase “{" ".join(words[:7])}” with a restrained '
+                    '250 ms emphasis; keep the source framing stable and avoid an unverified cutaway.'
+                ),
+                "caption_notes": "Preserve reviewed source wording, timing and Arabic right-to-left reading order.",
+                "asset_notes": "No B-roll selected. Add only a local, rights-cleared asset after editor review.",
             },
             "warnings": warnings,
         })
@@ -338,6 +343,7 @@ def beat_render_cache_key(source: str | Path, beat: dict[str, Any], settings: di
         "beat_id": beat["id"],
         "anchor_id": str(beat.get("anchor_id", "")),
         "transcript": str(beat.get("text", "")),
+        "visual_direction": beat.get("visual_direction") or {},
         "source_ranges": normalized,
         "transition_dependencies": dependencies,
         "settings": settings or {},
