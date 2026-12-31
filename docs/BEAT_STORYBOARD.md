@@ -47,7 +47,7 @@ If a removed interval intersects part of a transcript cue, the beat retains the 
 - Default preferred beat duration 8 seconds; a single long transcript cue is flagged rather than split at invented word boundaries.
 - Representative stills are source frames, not designed storyboard art.
 - Word-level anchor IDs are used only where the input transcript contains valid timed word records; otherwise the cue gets a deterministic fallback anchor.
-- The storyboard is advisory. An editor must check meaning, pacing, framing, visual rights and audio/caption synchronization.
+- The storyboard is advisory. An editor must check meaning, pacing, framing, visual rights and audio/caption synchronization. The default motion suggestion is a generic opening-phrase emphasis, not semantic understanding of the scene.
 
 ## Regression tests
 
