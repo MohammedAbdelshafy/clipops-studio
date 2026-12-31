@@ -3,6 +3,7 @@ import csv
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -192,7 +193,7 @@ class SocialIntelTests(unittest.TestCase):
         inbox = self.root / ".clipops-social-intel" / "inbox"
         inbox.mkdir(parents=True)
         (inbox / "too-large.csv").write_bytes(b"x" * 32)
-        with unittest.mock.patch.object(intel, "MAX_FILE_BYTES", 8):
+        with patch.object(intel, "MAX_FILE_BYTES", 8):
             result = intel.run_daily(self.root, now=self.now, fetch_public_feeds=False)
         report = json.loads(Path(result["json"]).read_text(encoding="utf-8"))
         self.assertEqual(report["input_files"], 0)
