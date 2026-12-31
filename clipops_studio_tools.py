@@ -646,16 +646,14 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
             "caption_style": options.get("caption_style", "bold_punch"),
             "brand": safe_brand,
         }
-        beat_cache = cache_mod.RenderCache(_tool_dir(root, project) / "beat-render-cache")
+        # Hash the potentially multi-gigabyte source once, not once per beat.
+        source_digest = cache_mod.hash_file(media_path)
         for beat in plan["beats"]:
             beat["render_cache_fingerprint"] = clipops_beats.beat_render_cache_key(
-                media_path, beat, render_settings
+                media_path, beat, render_settings, source_sha256=source_digest
             )
             beat["render_cache_stage"] = "fingerprint_ready_not_rendered"
             beat["cache_dependencies"] = list(beat.get("transition_dependencies", []))
-            beat["cached_render_available"] = (
-                beat_cache.lookup(beat["render_cache_fingerprint"]) is not None
-            )
         base = _tool_dir(root, project)
         storyboard_root = base / "storyboards"
         storyboard_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -665,7 +663,8 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if directory.is_symlink() or not directory.resolve().is_relative_to(storyboard_root.resolve()):
             raise ValueError("Storyboard output folder is not a safe project path")
-        preview = clipops_beats.write_storyboard(media_path, plan, directory)
+        preview = clipops_beats.write_storyboard(
+            media_path, plan, directory, source_sha256=source_digest)
         result = {
             "plan_id": plan["plan_id"],
             "beat_count": preview["beat_count"],
