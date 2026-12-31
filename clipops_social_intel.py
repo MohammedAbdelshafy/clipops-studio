@@ -445,6 +445,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- Median views/post: {summary['median_views']}",
             f"- Median engagement: {summary['median_engagement_rate']}",
             f"- Median share rate: {summary['median_share_rate']}",
+            f"- Median save rate: {summary['median_save_rate']}",
             f"- Median completion rate: {summary['median_completion_rate']}",
             f"- Median average-watch ratio: {summary['median_watch_ratio']}",
             f"- Sample quality: {summary['sample_quality']}",
@@ -494,7 +495,10 @@ def render_html(report: dict[str, Any]) -> str:
             (html.escape(f"{summary['total_views']:,.0f}") if summary["total_views"] is not None else "views unavailable in this export") + "</p><p>Median views: " +
             html.escape(str(summary["median_views"])) + " | Engagement: " +
             html.escape(str(summary["median_engagement_rate"])) + " | Share rate: " +
-            html.escape(str(summary["median_share_rate"])) + "</p><p class=\"muted\">Sample: " +
+            html.escape(str(summary["median_share_rate"])) + " | Saves: " +
+            html.escape(str(summary["median_save_rate"])) + "</p><p>Completion rate: " +
+            html.escape(str(summary["median_completion_rate"])) + " | Average watch ratio: " +
+            html.escape(str(summary["median_watch_ratio"])) + "</p><p class=\"muted\">Sample: " +
             html.escape(summary["sample_quality"]) + "</p><ol>" +
             "".join(post_items) + "</ol></section>"
         )
