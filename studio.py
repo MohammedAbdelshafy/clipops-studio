@@ -663,7 +663,7 @@ class DeskHandler(BaseHTTPRequestHandler):
                 media = self.server.engine.get_media_path(
                     self.server.root, project_id,
                     clip_id=clip['id'] if kind == 'export' else None, kind=kind)
-            elif tool in ('reframe', 'proxy-generate', 'render-cache', 'storyboard'):
+            elif tool in ('reframe', 'proxy-generate', 'render-cache', 'storyboard', 'beat-preview'):
                 media = self.server.engine.get_media_path(self.server.root, project_id, kind='source')
             elif tool == 'approval-pack':
                 if not clip or not clip.get('rendered'):
