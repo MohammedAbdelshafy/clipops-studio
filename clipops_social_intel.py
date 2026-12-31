@@ -16,6 +16,7 @@ import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 import statistics
 import tempfile
@@ -112,6 +113,20 @@ def _duration(value: Any) -> float | None:
         return None
 
 
+def _safe_public_url(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 2048:
+        return ""
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() != "https" or not parsed.netloc or parsed.username or parsed.password:
+        return ""
+    if any(ord(ch) < 32 for ch in value):
+        return ""
+    return value.strip()
+
+
 def _platform(row: dict[str, Any], filename: str) -> str | None:
     named = _pick(row, "platform", "network", "social_network", "socialNetwork")
     if named:
@@ -183,7 +198,7 @@ def normalize_row(row: dict[str, Any], filename: str, tz=None) -> dict[str, Any]
     if views is None:
         return None
     account = str(_pick(row, "account", "handle", "username", "channel", "brand") or "default").strip()
-    url = str(_pick(row, "post_url", "video_url", "url", "shareurl", "TKPO03", "YTVV05", "YTVP05", "BKPO06") or "")
+    url = _safe_public_url(_pick(row, "post_url", "video_url", "url", "shareurl", "TKPO03", "YTVV05", "YTVP05", "BKPO06"))
     post_id = str(_pick(row, "post_id", "video_id", "id", "TKPO04", "YTVV04", "YTVP04") or "")
     caption = str(_pick(row, "caption", "description", "text", "title", "TKPO05", "YTVV17", "YTVP17", "BKPO03") or "").strip()
     identity = post_id or url or (published.isoformat() + "|" + caption[:120])
@@ -525,8 +540,13 @@ def run_daily(root: str | Path, *, output_directory: str | Path | None = None,
     warnings, source_files, rows = [], [], []
     row_count = 0
     for path in files:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        source_files.append({"name": path.name, "sha256": digest, "bytes": path.stat().st_size})
+        size_bytes = path.stat().st_size
+        if size_bytes > MAX_FILE_BYTES:
+            warnings.append(path.name + ": input exceeds the 10 MB per-file limit")
+            continue
+        with path.open("rb") as source_stream:
+            digest = hashlib.file_digest(source_stream, "sha256").hexdigest()
+        source_files.append({"name": path.name, "sha256": digest, "bytes": size_bytes})
         try:
             loaded = _load(path)
             remaining = max(0, MAX_ROWS - row_count)
