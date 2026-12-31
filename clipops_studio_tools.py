@@ -651,7 +651,7 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         report_directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         clipops_beats._atomic_write(
             report_directory / "astra_clipops_review.json",
-            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\\n",
+            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         )
         clipops_beats._atomic_write(
             report_directory / "astra_clipops_review.md",
