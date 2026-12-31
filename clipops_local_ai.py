@@ -235,7 +235,13 @@ def generate_clip_ideas(
         raise LocalAIError("Local model returned an invalid titles list")
     if not isinstance(beats, list) or not 3 <= len(beats) <= 6:
         raise LocalAIError("Local model returned an invalid visual-beats list")
-    source_text = " ".join(row["text"] for row in segments if isinstance(row, dict) and isinstance(row.get("text"), str))
+    # Validate anchors against the selected clip only, not unrelated cues elsewhere
+    # in the project transcript.
+    source_text = " ".join(
+        line.partition("] ")[2]
+        for line in transcript.splitlines()
+        if "] " in line
+    )
     approved_beats = []
     warnings = []
     for item in beats:
