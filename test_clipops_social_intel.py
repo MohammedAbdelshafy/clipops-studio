@@ -93,7 +93,7 @@ class SocialIntelTests(unittest.TestCase):
         self.assertEqual(bluesky["shares"], 4)
 
     def test_malformed_or_missing_metrics_are_unknown_not_zero(self):
-        result = self.normalise(self.row(likes="unknown", shares=None, saves=None))
+        result = self.normalise(self.row(likes="unknown", comments=None, shares=None, saves=None))
         self.assertIsNone(result["likes"])
         self.assertIsNone(result["shares"])
         self.assertIsNone(result["saves"])
