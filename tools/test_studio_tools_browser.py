@@ -178,7 +178,10 @@ def main():
                         beat_page.close()
                         # A second unchanged run must reuse both independent MP4 previews.
                         page.locator('button[data-tool="beat-preview"]').click()
-                        expect(page.locator(".tool-result h3")).to_have_text("beat-preview", timeout=45000)
+                        expect(page.locator(".tool-result p").first).to_contain_text(
+                            "reused 2 cached preview(s)", timeout=45000
+                        )
+                        expect(page.locator(".tool-progress")).to_have_count(0)
                         cached_result = json.loads(page.locator(".tool-json").inner_text())
                         assert cached_result.get("failure_count") == 0, cached_result
                         assert cached_result.get("cached_count") == 2, cached_result
