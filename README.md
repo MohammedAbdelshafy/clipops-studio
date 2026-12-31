@@ -32,6 +32,12 @@ Run `./launch-studio` after installing the free local dependencies. [First test]
 
 **Source-anchored beat storyboard (new, review-only):** In **Tools → Build beat storyboard**, turn a selected candidate's transcript into stable source-anchored beats, map them onto the shortened timeline after reviewed cuts, extract locally cached source-frame previews, and record per-beat render fingerprints plus transition dependencies. This addition does not render per-beat MP4s or replace the existing FFmpeg/QC/approval path. [Design, cache boundaries and regression tests](docs/BEAT_STORYBOARD.md).
 
+**Local AI editorial assistant:** The desktop Tools panel includes **Local AI status** and **AI creative assistant**. The default local provider is Ollama with Qwen3.5-4B; the assistant produces transcript-grounded hook/title/visual-beat proposals and does not modify projects or publish. [Model selection, setup and privacy boundaries](docs/LOCAL_AI.md).
+
+**Daily social intelligence:** Import official platform or Metricool CSV/JSON exports, optionally watch public YouTube channel RSS, and generate private JSON/Markdown/HTML reports with per-platform baselines and measured snapshot changes. Windows Task Scheduler and macOS LaunchAgent installers are included. No auto-publishing or private-platform scraping. [Import format, scheduling and limits](docs/SOCIAL_INTELLIGENCE.md).
+
+**Cross-platform handoff:** Moe can clone the shared branch on macOS, install local dependencies and the same model independently, and fast-forward the code without sharing source footage or local project roots. [Windows/macOS setup and safe update workflow](docs/SHARING_WITH_MOE.md).
+
 > **Historical roadmap:** The Remotion generator documented below was scoped in October 2026 but is **not** in this repository. It is separate from the implemented FFmpeg pilot. Historical test claims refer to their recorded environments, not the current browser test.
 
 ## Planned pipeline: layout (not in this repo yet)
