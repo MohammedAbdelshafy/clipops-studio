@@ -695,11 +695,16 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
             ("font", "accent", "text", "background", "speaker_colors")
             if key in brand
         } if isinstance(brand, dict) else {}
+        requested_framing = (project or {}).get("framing") or "contain"
+        supported_framings = {"contain", "crop", "faces", "speaker", "split"}
+        preview_framing = (
+            requested_framing if requested_framing in supported_framings else "contain"
+        )
         preview_settings = {
             "style": (project or {}).get("style") or "podcast",
             "platform": (project or {}).get("platform") or "shorts",
             "resolution": 720,
-            "framing": (project or {}).get("framing") or "contain",
+            "framing": preview_framing,
             "brand": safe_brand,
             "speaker_positions": (project or {}).get("speaker_positions") or {},
             "cleanup": bool((project or {}).get("cleanup", False)),
@@ -726,6 +731,9 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         result = {
             "plan_id": plan["plan_id"],
             **previews,
+            "requested_framing": requested_framing,
+            "preview_framing": preview_framing,
+            "framing_fallback_applied": requested_framing != preview_framing,
             "frame_count": preview["frame_count"],
             "cached_frames": preview["cached_frames"],
             "preview_failures": preview["preview_failures"],
