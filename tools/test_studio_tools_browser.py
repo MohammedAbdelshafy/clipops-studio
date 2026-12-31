@@ -101,13 +101,13 @@ def main():
                 page.goto(url + f"/#desk/{PROJECT_ID}")
                 expect(page.get_by_role("heading", name="Round Four UI Smoke")).to_be_visible(timeout=10000)
                 page.locator('button[data-tab="tools"]').click()
-                expect(page.locator("button[data-tool]")).to_have_count(31)
+                expect(page.locator("button[data-tool]")).to_have_count(33)
 
                 tools = [
                     "transcript-edit", "reframe", "caption-ass", "brand-check",
                     "proxy-generate", "approval-pack", "watermark-plan",
                     "archive-restore", "autosave", "render-cache",
-                    "update-check", "config-logging", "storyboard", "social-intel", "local-ai",
+                    "update-check", "config-logging", "storyboard", "beat-preview", "social-intel", "local-ai",
                 ]
                 for tool in tools:
                     button = page.locator(f'button[data-tool="{tool}"]')
@@ -150,6 +150,14 @@ def main():
                         expect(storyboard_page.locator("h1")).to_contain_text("beat storyboard")
                         expect(storyboard_page.locator(".beat")).to_have_count(2)
                         storyboard_page.close()
+                    elif tool == "beat-preview":
+                        with page.expect_popup() as popup:
+                            page.locator(".tool-artifacts a").filter(has_text="Open beat preview review").click()
+                        beat_page = popup.value
+                        expect(beat_page.locator("h1")).to_contain_text("beat storyboard")
+                        expect(beat_page.locator(".beat video")).to_have_count(2, timeout=15000)
+                        expect(beat_page.locator(".intro")).to_contain_text("review artifact only")
+                        beat_page.close()
                     elif tool == "social-intel":
                         with page.expect_popup() as popup:
                             page.locator(".tool-artifacts a").filter(has_text="Open daily social intelligence report").click()
@@ -160,7 +168,7 @@ def main():
                     print(f"PASS {tool}: {summary[:150]}", flush=True)
 
                 assert not errors, errors
-                print("PASS Chromium: Tools tab, 15 live modules incl storyboard/social intelligence/local AI status, artifacts and no page errors", flush=True)
+                print("PASS Chromium: Tools tab, 16 live modules incl cached beat-video previews, storyboard, social intelligence and local AI status", flush=True)
         finally:
             server.shutdown()
             server.server_close()
