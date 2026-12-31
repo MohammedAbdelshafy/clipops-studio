@@ -165,6 +165,29 @@ class SocialIntelTests(unittest.TestCase):
         self.assertIn("views unavailable", html_page)
         self.assertNotIn("Traceback", markdown)
 
+    def test_completion_rate_and_watch_ratio_use_separate_baselines(self):
+        rows = []
+        for i in range(5):
+            rows.append(self.normalise(self.row(
+                post_id=f"completion-{i}", views=1000, completion_rate=50,
+                average_watch_seconds=None,
+                snapshot_at=f"2026-12-{20+i:02d}T10:00:00+02:00",
+            )))
+        for i in range(5):
+            rows.append(self.normalise(self.row(
+                post_id=f"watch-{i}", views=1000, completion_rate=None,
+                duration_seconds=40, average_watch_seconds=36,
+                snapshot_at=f"2026-12-{20+i:02d}T11:00:00+02:00",
+            )))
+        report = intel.build_report(rows, [], self.now, [], [])
+        summary = report["platform_summaries"][0]
+        self.assertEqual(summary["median_completion_rate"], 0.5)
+        self.assertEqual(summary["median_watch_ratio"], 0.9)
+        self.assertFalse(any(
+            item["signal"] in {"completion-rate-outlier", "average-watch-ratio-outlier"}
+            for item in report["recommendations"]
+        ))
+
     def test_html_escapes_untrusted_caption_and_omits_bad_links(self):
         row = self.normalise(self.row(
             caption='<img src=x onerror="alert(1)">',
