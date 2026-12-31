@@ -111,6 +111,41 @@ class BeatStoryboardTests(unittest.TestCase):
             clipops_beats.beat_render_cache_key(self.source, invalid, {"caption": "bold"}),
         )
 
+    def test_frame_cache_hashes_source_once_for_many_beats(self):
+        plan = self.plan()
+        output = self.root / "storyboards" / plan["plan_id"]
+        from PIL import Image
+
+        def fake_extract(_source, _timestamp, target, **_kwargs):
+            Image.new("RGB", (2, 2), "black").save(target, format="JPEG")
+
+        with patch.object(clipops_beats, "hash_file", return_value="a" * 64) as digest, \
+             patch.object(clipops_beats, "_extract_frame", side_effect=fake_extract):
+            result = clipops_beats.write_storyboard(self.source, plan, output)
+        self.assertGreater(result["beat_count"], 1)
+        self.assertEqual(digest.call_count, 1)
+
+    def test_duplicate_source_word_ids_do_not_collide_beat_ids(self):
+        cues = [
+            {"start": 0, "end": 1, "text": "First.", "words": [
+                {"id": "duplicate", "start": 0, "end": 1, "word": "First."}]},
+            {"start": 2, "end": 3, "text": "Second.", "words": [
+                {"id": "duplicate", "start": 2, "end": 3, "word": "Second."}]},
+        ]
+        plan = clipops_beats.build_storyboard_plan(cues, source_duration=4)
+        ids = [beat["id"] for beat in plan["beats"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_candidate_boundary_clip_is_flagged_and_ranges_are_clamped(self):
+        plan = clipops_beats.build_storyboard_plan(
+            [{"start": 0, "end": 4, "text": "The full sentence."}],
+            source_duration=5,
+            clip={"id": "c01", "start": 1, "end": 3, "remove_ranges": []},
+        )
+        beat = plan["beats"][0]
+        self.assertEqual(beat["source_ranges"], [[1.0, 3.0]])
+        self.assertIn("candidate boundary trims", " ".join(beat["warnings"]))
+
     def test_storyboard_preview_is_local_cached_and_html_escaped(self):
         plan = clipops_beats.build_storyboard_plan(
             [{"start": 0, "end": 2, "text": "<script>alert(1)</script> spoken words"}],
@@ -119,7 +154,8 @@ class BeatStoryboardTests(unittest.TestCase):
         output = self.root / "storyboards" / plan["plan_id"]
 
         def fake_extract(_source, _timestamp, target, **_kwargs):
-            Path(target).write_bytes(b"local jpeg fixture")
+            from PIL import Image
+            Image.new("RGB", (2, 2), "black").save(target, format="JPEG")
 
         with patch.object(clipops_beats, "_extract_frame", side_effect=fake_extract) as extract:
             first = clipops_beats.write_storyboard(self.source, plan, output)
