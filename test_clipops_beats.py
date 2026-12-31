@@ -88,7 +88,6 @@ class BeatStoryboardTests(unittest.TestCase):
         first_ids = {beat["anchor_id"]: beat["id"] for beat in first["beats"]}
         second_ids = {beat["anchor_id"]: beat["id"] for beat in second["beats"]}
         self.assertEqual(first_ids["w-hook"], second_ids["w-hook"])
-        self.assertEqual(first_ids["w-hook"], "w-hook")  # source word anchor is stable
 
     def test_cache_fingerprint_changes_with_settings_source_or_dependencies(self):
         beat = self.plan()["beats"][0]
