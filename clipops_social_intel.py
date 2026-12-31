@@ -273,8 +273,6 @@ def build_report(rows: list[dict[str, Any]], feeds: list[dict[str, str]], genera
         engagements = [p["engagement_rate"] for p in posts if p["engagement_rate"] is not None]
         share_rates = [p["share_rate"] for p in posts if p["share_rate"] is not None]
         save_rates = [p["save_rate"] for p in posts if p["save_rate"] is not None]
-        retention = [p["completion_rate"] if p["completion_rate"] is not None else p["watch_ratio"]
-                     for p in posts if p["completion_rate"] is not None or p["watch_ratio"] is not None]
         ordered = sorted(posts, key=lambda x: x["views"] if x["views"] is not None else -1, reverse=True)
         summary = {
             "platform": platform, "account": account, "post_count": len(posts),
@@ -283,7 +281,12 @@ def build_report(rows: list[dict[str, Any]], feeds: list[dict[str, str]], genera
             "median_engagement_rate": _median(engagements),
             "median_share_rate": _median(share_rates),
             "median_save_rate": _median(save_rates),
-            "median_retention_indicator": _median(retention),
+            "median_completion_rate": _median(
+                [p["completion_rate"] for p in posts if p["completion_rate"] is not None]
+            ),
+            "median_watch_ratio": _median(
+                [p["watch_ratio"] for p in posts if p["watch_ratio"] is not None]
+            ),
             "sample_quality": "directional" if len(posts) >= 5 else "small_sample",
             "top_posts": [{
                 "views": p["views"], "caption": p["caption"][:160],
@@ -305,20 +308,30 @@ def build_report(rows: list[dict[str, Any]], feeds: list[dict[str, str]], genera
                     "test": "Review the opening and payoff, then make one new clip using the same structural pattern with fresh wording.",
                     "source_url": share_leader["post_url"],
                 })
-            median_retention = _median(retention)
-            retention_leader = max(
-                (p for p in posts if p["completion_rate"] is not None or p["watch_ratio"] is not None),
-                key=lambda x: x["completion_rate"] if x["completion_rate"] is not None else x["watch_ratio"],
-                default=None)
-            if retention_leader and median_retention is not None:
-                value = retention_leader["completion_rate"] if retention_leader["completion_rate"] is not None else retention_leader["watch_ratio"]
-                if value >= max(0.01, median_retention * 1.25):
+            # Completion rate and average-watch ratio are not interchangeable.
+            # Each baseline is computed only from posts carrying that exact measure.
+            for metric, signal, label in (
+                ("completion_rate", "completion-rate-outlier", "completion rate"),
+                ("watch_ratio", "average-watch-ratio-outlier", "average watch ratio"),
+            ):
+                comparable = [p for p in posts if p[metric] is not None]
+                if len(comparable) < 5:
+                    continue
+                baseline = _median([p[metric] for p in comparable])
+                leader = max(comparable, key=lambda p: p[metric])
+                value = leader[metric]
+                if baseline is not None and value >= max(0.01, baseline * 1.25):
                     recommendations.append({
                         "platform": platform, "account": account,
-                        "signal": "retention-outlier",
-                        "evidence": {"best_retention_indicator": value, "account_median": median_retention, "sample_posts": len(posts)},
+                        "signal": signal,
+                        "evidence": {
+                            "metric": label,
+                            "best_value": value,
+                            "account_median": baseline,
+                            "comparable_posts": len(comparable),
+                        },
                         "test": "Inspect the first three seconds and visual change rhythm; use that pacing in one new cut and compare.",
-                        "source_url": retention_leader["post_url"],
+                        "source_url": leader["post_url"],
                     })
         else:
             recommendations.append({
@@ -336,7 +349,7 @@ def build_report(rows: list[dict[str, Any]], feeds: list[dict[str, str]], genera
         "interpretation_rules": [
             "Compare performance only within the same platform and account; do not make a cross-platform winner score.",
             "Missing saves, shares or retention values mean not reported, not zero.",
-            "Completion rate and average watch ratio are separate source metrics; the report presents them only as a directional retention indicator.",
+            "Completion rate and average watch ratio are separate metrics; their baselines and outlier tests are never mixed.",
             "Small samples are descriptive, not statistically conclusive.",
             "Public YouTube RSS provides new upload titles and dates only, not views or retention.",
         ],
@@ -432,7 +445,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- Median views/post: {summary['median_views']}",
             f"- Median engagement: {summary['median_engagement_rate']}",
             f"- Median share rate: {summary['median_share_rate']}",
-            f"- Median retention indicator: {summary['median_retention_indicator']}",
+            f"- Median completion rate: {summary['median_completion_rate']}",
+            f"- Median average-watch ratio: {summary['median_watch_ratio']}",
             f"- Sample quality: {summary['sample_quality']}",
         ])
         for index, post in enumerate(summary["top_posts"], 1):
