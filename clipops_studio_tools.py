@@ -46,6 +46,7 @@ import clipops_autosave as autosave_mod
 import clipops_cache as cache_mod
 import clipops_beats
 import clipops_social_intel
+import clipops_local_ai
 import clipops_update as update_mod
 import clipops_config as config_mod
 
@@ -54,7 +55,7 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "storyboard", "social-intel", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -648,6 +649,25 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
             f"Daily intelligence report created: {report['post_count']} imported posts across "
             f"{report['platform_count']} platform/account group(s), and "
             f"{report['new_youtube_uploads']} recent public YouTube upload(s)."
+        )
+    elif tool == "local-ai":
+        result = clipops_local_ai.check_status()
+        if result.get("model_installed"):
+            summary = f"Local Ollama is ready with {result['model']}."
+        elif result.get("available"):
+            summary = f"Ollama is running, but {result['model']} is not installed."
+        else:
+            summary = "Local Ollama is not running. Install Ollama and the configured Qwen model to enable private AI assistance."
+    elif tool == "ai-creative":
+        if not isinstance(project, dict):
+            raise ValueError("AI creative assistance needs an open local project")
+        result = clipops_local_ai.generate_clip_ideas(
+            (project or {}).get("segments", []) or [],
+            clip,
+        )
+        summary = (
+            f"Local AI generated {len(result['hooks'])} hooks, {len(result['titles'])} titles and "
+            f"{len(result['visual_beats'])} anchored visual ideas. Review before use."
         )
     elif tool == "storyboard":
         if not media_path:
