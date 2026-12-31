@@ -146,6 +146,25 @@ class SocialIntelTests(unittest.TestCase):
         self.assertTrue(any(item["signal"] == "share-rate-outlier"
                             for item in report["recommendations"]))
 
+    def test_engagement_only_posts_render_and_unknown_view_snapshots_do_not_subtract(self):
+        first = self.normalise(self.row(
+            platform="bluesky", views=None, likes=12, comments=3, shares=2,
+            snapshot_at="2026-12-30T10:00:00+02:00",
+        ))
+        second = self.normalise(self.row(
+            platform="bluesky", views=None, likes=18, comments=4, shares=3,
+            snapshot_at="2026-12-31T10:00:00+02:00",
+        ))
+        report = intel.build_report([first, second], [], self.now, [], [])
+        self.assertEqual(report["posts"], 1)
+        self.assertEqual(report["platform_summaries"][0]["total_views"], None)
+        self.assertIsNone(report["snapshot_deltas"][0]["views_delta"])
+        markdown = intel.render_markdown(report)
+        html_page = intel.render_html(report)
+        self.assertIn("views unavailable", markdown)
+        self.assertIn("views unavailable", html_page)
+        self.assertNotIn("Traceback", markdown)
+
     def test_html_escapes_untrusted_caption_and_omits_bad_links(self):
         row = self.normalise(self.row(
             caption='<img src=x onerror="alert(1)">',
