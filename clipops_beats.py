@@ -499,6 +499,8 @@ def render_beat_previews(
         dirname = f'{beat["id"]}-{key[:16]}'
         target = preview_root / dirname
         lock_path = preview_root / f".{dirname}.lock"
+        if lock_path.is_symlink():
+            raise ValueError("Beat preview lock cannot be a symlink")
         if target.is_symlink():
             raise ValueError("Beat preview cache entry cannot be a symlink")
 
@@ -630,10 +632,16 @@ def build_storyboard_html(plan: dict[str, Any]) -> str:
             f'<img src="{html.escape(str(preview), quote=True)}" alt="Source frame for {html.escape(beat["id"], quote=True)}" loading="lazy">'
             if preview else '<div class="missing">Frame preview unavailable — inspect the source manually.</div>'
         )
+        preview_video = beat.get("preview_video")
+        video = (
+            f'<video controls preload="metadata" src="{html.escape(str(preview_video), quote=True)}"></video>'
+            if preview_video else ""
+        )
         warnings = "".join(f"<li>{html.escape(str(w))}</li>" for w in beat.get("warnings", []))
         cards.append(f"""
         <article class="beat">
           <header><strong>{html.escape(beat["id"])}</strong><span>{beat["timeline_start"]:.3f}–{beat["timeline_end"]:.3f}s on edited timeline</span></header>
+          {video}
           {image}
           <p class="spoken" dir="auto">{html.escape(beat["text"])}</p>
           <dl><dt>Opening anchor</dt><dd>{html.escape(beat["anchor_id"])}</dd>
@@ -648,7 +656,7 @@ def build_storyboard_html(plan: dict[str, Any]) -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'">
 <title>{title} — ClipOps storyboard</title>
 <style>
 :root{{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#101318;color:#edf1f6}}
@@ -657,7 +665,7 @@ h1{{font-size:24px}}.intro{{color:#aab4c2;max-width:760px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px;margin-top:24px}}
 .beat{{background:#1a2029;border:1px solid #303a48;border-radius:14px;padding:14px;min-width:0}}
 header{{display:flex;justify-content:space-between;gap:12px;align-items:center;color:#aab4c2;font-size:12px}}
-header strong{{color:#fff;font-size:14px}}img{{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;background:#080a0d;border-radius:8px;margin:12px 0}}
+header strong{{color:#fff;font-size:14px}}img,video{{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;background:#080a0d;border-radius:8px;margin:12px 0}}
 .spoken{{font-size:17px;white-space:pre-wrap;overflow-wrap:anywhere}}
 dl{{display:grid;grid-template-columns:110px 1fr;gap:5px 10px;font-size:12px;color:#aab4c2}}
 dt{{color:#d9e1eb}}dd{{margin:0;overflow-wrap:anywhere}}code{{font-size:11px}}
