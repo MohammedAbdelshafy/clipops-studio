@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXTENSIONS = {'.py', '.js', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.yml', '.svg', '.woff2', '.ps1'}
+EXTENSIONS = {'.py', '.js', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.yml', '.svg', '.woff2', '.ps1', '.sh'}
 ROOT_FILES = {'launch-studio', 'START_CLIPOPS.sh', 'START_CLIPOPS_WINDOWS.ps1',
               'START_CLIPOPS_CLOUD_SHELL.sh', 'START_CLIPOPS_TAILNET.sh', 'START_CLIPOPS_DEVTUNNEL.sh',
               'requirements-pilot.txt', 'requirements-visual-optional.txt', 'README.md', 'AGENTS.md', 'CONTEXT.md',
