@@ -8,7 +8,7 @@ Default: **Qwen3.5-4B** through Ollama (`qwen3.5:4b`).
 - Ollama: https://ollama.com/library/qwen3.5:4b
 - The Hugging Face model card describes a 4B vision-language model with native 262,144-token context and Apache-2.0 license.
 - Ollama lists the 4B quantized artifact at approximately 3.3–4.0 GB, within the 30 GB ceiling.
-- This is the practical default for the current Windows laptop with 16 GB RAM and integrated graphics. Larger models are not the default for this host.
+- This is the practical default for the connected secondary Windows test host (16 GB RAM, integrated graphics). Larger models are not the default for that class of hardware.
 
 Install the same model independently on Moe's Mac. Do not copy Ollama's model directory between computers.
 
