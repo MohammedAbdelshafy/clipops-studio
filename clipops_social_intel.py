@@ -518,6 +518,8 @@ def render_html(report: dict[str, Any]) -> str:
 def run_daily(root: str | Path, *, output_directory: str | Path | None = None,
               now: datetime | None = None, fetch_public_feeds: bool = True) -> dict[str, Any]:
     private_root = Path(root).expanduser()
+    if private_root.is_symlink():
+        raise ValueError("Social intelligence root cannot be a symbolic link")
     private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if private_root.is_symlink() or not private_root.is_dir():
         raise ValueError("Social intelligence root must be a local non-symlink directory")
@@ -530,8 +532,15 @@ def run_daily(root: str | Path, *, output_directory: str | Path | None = None,
         output = Path(output_directory).expanduser()
         if output.is_symlink():
             raise ValueError("Report output directory cannot be a symlink")
+        cursor = output
+        while cursor != private_root and private_root in cursor.parents:
+            if cursor.is_symlink():
+                raise ValueError("Report output path contains a symbolic link")
+            cursor = cursor.parent
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         output = output.resolve(strict=True)
+        if not output.is_relative_to(private_root):
+            raise ValueError("Report output must remain under the private ClipOps data root")
 
     current = now or datetime.now().astimezone()
     zone = current.tzinfo or _tz()
