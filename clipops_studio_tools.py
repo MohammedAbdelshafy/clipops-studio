@@ -633,16 +633,14 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         project_dir = Path(root).expanduser().resolve() / project_id
         if project_dir.is_symlink() or not project_dir.is_dir():
             raise FileNotFoundError("Astra project folder is unavailable")
-        report_root = Path(root).expanduser().resolve() / ".clipops-astra-reports"
+        project_tools = _tool_dir(root, project)
+        report_root = project_tools / "astra-reports"
         if report_root.is_symlink():
             raise ValueError("Astra report root cannot be a symlink")
         report_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not report_root.resolve().is_relative_to(Path(root).expanduser().resolve()):
-            raise ValueError("Astra report root escaped the private ClipOps directory")
-        project_reports = report_root / project_id
-        project_reports.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if project_reports.is_symlink() or not project_reports.resolve().is_relative_to(report_root.resolve()):
-            raise ValueError("Astra project report folder is not a safe local path")
+        if not report_root.resolve().is_relative_to(project_tools.resolve()):
+            raise ValueError("Astra report root escaped the private project tools folder")
+        project_reports = report_root
         report = astra_mod.build_review(
             project_dir,
             generated_count=max(0, min(8, int(options.get("generated_count", 5)))),
