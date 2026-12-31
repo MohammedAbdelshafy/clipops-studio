@@ -82,6 +82,26 @@ class LocalAITests(unittest.TestCase):
             with self.assertRaises(local_ai.LocalAIError):
                 local_ai.generate_clip_ideas([{"start": 0, "end": 1, "text": "Actual words only"}])
 
+    def test_visual_anchors_cannot_reference_words_outside_selected_clip(self):
+        status = {"available": True, "model_installed": True, "ollama_version": "test", "models": []}
+        response = {"message": {"content": (
+            '{"hooks":["a","b","c"],"titles":["a","b","c"],'
+            '"visual_beats":['
+            '{"opening_words":"Outside opening","visual":"x","motion":"y"},'
+            '{"opening_words":"Outside middle","visual":"x","motion":"y"},'
+            '{"opening_words":"Outside ending","visual":"x","motion":"y"}]}'
+        )}}
+        segments = [
+            {"start": 0, "end": 1, "text": "Outside opening"},
+            {"start": 2, "end": 3, "text": "Selected clip phrase"},
+            {"start": 4, "end": 5, "text": "Outside middle"},
+            {"start": 6, "end": 7, "text": "Outside ending"},
+        ]
+        with patch.object(local_ai, "check_status", return_value=status), \
+             patch.object(local_ai, "_request", return_value=response):
+            with self.assertRaises(local_ai.LocalAIError):
+                local_ai.generate_clip_ideas(segments, {"start": 2, "end": 3})
+
     def test_rejects_non_configured_model_names(self):
         with self.assertRaises(local_ai.LocalAIError):
             local_ai.generate_clip_ideas(
