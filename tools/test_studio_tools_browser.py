@@ -176,6 +176,14 @@ def main():
                         expect(beat_page.locator(".beat video")).to_have_count(2, timeout=15000)
                         expect(beat_page.locator(".intro")).to_contain_text("review artifact only")
                         beat_page.close()
+                        # A second unchanged run must reuse both independent MP4 previews.
+                        page.locator('button[data-tool="beat-preview"]').click()
+                        expect(page.locator(".tool-result h3")).to_have_text("beat-preview", timeout=45000)
+                        cached_result = json.loads(page.locator(".tool-json").inner_text())
+                        assert cached_result.get("failure_count") == 0, cached_result
+                        assert cached_result.get("cached_count") == 2, cached_result
+                        assert cached_result.get("rendered_count") == 0, cached_result
+                        print("PASS beat-preview cache: second run reused both MP4/SRT/VTT bundles", flush=True)
                     elif tool == "astra-review":
                         with page.expect_download() as download:
                             page.locator(".tool-artifacts a").filter(has_text="Open Astra 6.3 review").click()
