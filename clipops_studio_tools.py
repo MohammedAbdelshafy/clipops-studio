@@ -45,6 +45,7 @@ import clipops_archive as archive_mod
 import clipops_autosave as autosave_mod
 import clipops_cache as cache_mod
 import clipops_beats
+import clipops_social_intel
 import clipops_update as update_mod
 import clipops_config as config_mod
 
@@ -53,7 +54,7 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "storyboard", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "social-intel", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -621,6 +622,33 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "artifact": _artifact(saved_path.parent, saved_path.name, "Download autosave recovery snapshot"),
                   "note": "Recovery is offered for inspection; it is never auto-applied over the active project."}
         summary = "Local recovery snapshot saved. Nothing was automatically restored."
+    elif tool == "social-intel":
+        if root is None or not isinstance(project, dict):
+            raise ValueError("Daily social intelligence needs an open local project")
+        directory = _tool_dir(root, project) / "social-intel"
+        report = clipops_social_intel.run_daily(
+            root,
+            output_directory=directory,
+            fetch_public_feeds=bool(options.get("fetch", True)),
+        )
+        result = {
+            **report,
+            "artifacts": [
+                _artifact(directory, "index.html", "Open daily social intelligence report"),
+                _artifact(directory, f"social-intel-{report['date']}.md", "Download Markdown report"),
+                _artifact(directory, f"social-intel-{report['date']}.json", "Download JSON report"),
+            ],
+            "note": (
+                "Read-only local report. Import official platform or Metricool CSV/JSON exports "
+                "into the private .clipops-social-intel/inbox folder. Public YouTube RSS reports "
+                "new uploads only; it does not provide performance analytics. Nothing is published."
+            ),
+        }
+        summary = (
+            f"Daily intelligence report created: {report['post_count']} imported posts across "
+            f"{report['platform_count']} platform/account group(s), and "
+            f"{report['new_youtube_uploads']} recent public YouTube upload(s)."
+        )
     elif tool == "storyboard":
         if not media_path:
             raise ValueError("Storyboard needs the original source file")
