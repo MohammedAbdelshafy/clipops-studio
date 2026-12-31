@@ -150,6 +150,18 @@ class AuditP0FixTest(unittest.TestCase):
         self.assertEqual(wrap_caption(text, max_line=42), text)
 
 
+class SecurityUxFixTest(unittest.TestCase):
+    def test_ffmpeg_input_hardening_in_tools(self):
+        from clipops_proxy import proxy_command
+        cmd = proxy_command("in.mp4", "out.mp4")
+        self.assertIn("-protocol_whitelist", cmd)
+        self.assertLess(cmd.index("-protocol_whitelist"), cmd.index("-i"))
+
+    def test_encoder_is_public_field(self):
+        import studio
+        self.assertIn("encoder", studio.PUBLIC_FIELDS)
+
+
 class SmokeTest(unittest.TestCase):
     def test_stdlib_http_smoke(self):
         sys.path.insert(0, str(Path(__file__).parent / "tools"))

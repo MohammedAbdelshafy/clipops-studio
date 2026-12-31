@@ -43,7 +43,7 @@ MEDIA_TYPES = {'.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-
 VIDEO_TYPES = {key: value for key, value in MEDIA_TYPES.items() if key not in ('.srt', '.vtt')}
 PUBLIC_FIELDS = ('id', 'name', 'status', 'stage', 'progress', 'style', 'platform', 'audience', 'resolution', 'framing',
                  'brand', 'cleanup', 'push_in', 'speaker_positions', 'candidate_count', 'rendered_count',
-                 'approved_count', 'created_at', 'updated_at', 'error', 'proxy_ready', 'edits')
+                 'approved_count', 'created_at', 'updated_at', 'error', 'proxy_ready', 'edits', 'encoder')
 CLIP_FIELDS = ('id', 'start', 'end', 'score', 'rationale', 'title', 'description', 'cta', 'preview', 'review', 'editor',
                'rendered', 'render_error', 'selection_edited', 'remove_ranges', 'punch_ins')
 
@@ -95,6 +95,7 @@ class DeskServer(ThreadingHTTPServer):
         self.uploads = threading.BoundedSemaphore(1)
         self.slots = threading.BoundedSemaphore(6)
         self.visual_slots = threading.BoundedSemaphore(1)
+        self.tool_slots = threading.BoundedSemaphore(1)
         self.lock = threading.RLock()
         self.active = set()
         self.worker_errors = {}
@@ -673,9 +674,14 @@ class DeskHandler(BaseHTTPRequestHandler):
                     if c.get('rendered') and c.get('review') == 'approved':
                         rendered.append(self.server.engine.get_media_path(
                             self.server.root, project_id, clip_id=c['id'], kind='export'))
-        self._json(studio_tools.run_tool(
-            tool, project=project, clip=clip, options=data,
-            root=self.server.root, media_path=media, rendered_paths=rendered))
+        if not self.server.tool_slots.acquire(blocking=False):
+            raise RequestError(429, 'Another tool is running. Wait for it to finish.')
+        try:
+            self._json(studio_tools.run_tool(
+                tool, project=project, clip=clip, options=data,
+                root=self.server.root, media_path=media, rendered_paths=rendered))
+        finally:
+            self.server.tool_slots.release()
 
     def _post(self, path):
         if match := re.fullmatch(r'/api/tools/([a-z-]+)', path):
