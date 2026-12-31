@@ -162,6 +162,10 @@ def main():
                         expect(storyboard_page.locator(".beat")).to_have_count(2)
                         storyboard_page.close()
                     elif tool == "beat-preview":
+                        beat_result = json.loads(page.locator(".tool-json").inner_text())
+                        print("BEAT_PREVIEW_RESULT " + json.dumps(beat_result, ensure_ascii=False), flush=True)
+                        assert beat_result.get("failure_count") == 0, beat_result
+                        assert beat_result.get("rendered_count", 0) + beat_result.get("cached_count", 0) == 2, beat_result
                         with page.expect_popup() as popup:
                             page.locator(".tool-artifacts a").filter(has_text="Open beat preview review").click()
                         beat_page = popup.value
