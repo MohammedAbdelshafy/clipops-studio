@@ -1288,6 +1288,7 @@ const TOOL_BUTTONS = [
   ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
   ['storyboard','Build beat storyboard','Source-anchored beats with cached local frame previews'],
   ['beat-preview','Render beat previews','Separate cached 720p MP4 previews using the existing FFmpeg editor renderer'],
+  ['astra-review','Astra 6.3 review','Transcript-grounded evidence ranking and editorial checks; read-only'],
   ['social-intel','Daily social intelligence','Local platform performance + public trend report; read-only'],
   ['local-ai','Local AI status','Private Ollama model and loopback API availability'],
   ['ai-creative','AI creative assistant','Local hooks, titles and source-anchored visual ideas'],
