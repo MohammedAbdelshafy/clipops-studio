@@ -663,7 +663,10 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "log_file": "clipops.log", "secrets_exposed": False}
         summary = "Local configuration loaded and structured logging enabled; secret environment values are not shown."
     elif tool == "instruction-plan":
-        result = instruction_mod.parse_instruction(options.get("instruction", ""))
+        result = instruction_mod.parse_instruction(
+            options.get("instruction") or
+            "Find the strongest 3 moments, 30-60 second vertical clips, "
+            "Arabic captions, export approved clips")
         summary = (f"{len(result['operations'])} planned operation(s) — "
                    "review before anything runs.")
     return {"tool": tool, "summary": summary, "result": result,
