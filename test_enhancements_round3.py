@@ -37,7 +37,8 @@ class ToolDispatch(unittest.TestCase):
                     (Path(tmp) / PROJECT["id"]).mkdir()
                     out = tools.run_tool(tool, project=PROJECT,
                                          clip=PROJECT["candidates"][0], root=tmp,
-                                         options={"fetch": False})
+                                         options={"fetch": False,
+                                                  "instruction": "find strongest 3 moments, vertical clips, Arabic captions"})
                 self.assertEqual(out["tool"], tool)
                 self.assertTrue(out["summary"])
         finally:

@@ -11,7 +11,7 @@ on:
       - '.github/workflows/clipops-release-gate.yml'
   pull_request:
     # Include the existing stacked PR base so the gate can run before merging.
-    branches: [main, feat/clipops-video-mvp-20261112, review/clipops-release-ci-2026-11-14, review/clipops-pilot-hardening-20261120, review/clipops-cinematic-video-ui-20261120]
+    branches: [main, feat/clipops-video-mvp-20261112, review/clipops-release-ci-2026-11-14, review/clipops-pilot-hardening-20261120, review/clipops-cinematic-video-ui-20261120, review/clipops-consolidated-upgrade-20261129, feature/clipops-enhancements-20261222]
     paths:
       - '*.py'
       - 'studio/**'

@@ -35,19 +35,32 @@ def _clean(text):
 
 
 def validate_cues(cues):
-    """Shared exporter validation: finite, ordered, positive-duration."""
+    """Shared exporter normalisation.
+
+    Hard-fails only on unusable cues (non-finite, negative, end<=start,
+    empty text). Overlapping or unsorted cues — routine in ASR output and
+    after clip clamping — are sorted and clamped instead of failing the
+    whole export: a cue starting inside the previous cue is shifted to
+    the previous end, keeping its text and at least 0.1s duration.
+    Returns normalised copies; inputs are not mutated.
+    """
     import math
-    rows = list(cues)
-    prev_end = None
-    for i, c in enumerate(rows):
+    rows = []
+    for i, c in enumerate(cues):
         start, end = float(c["start"]), float(c["end"])
         if not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end <= start:
             raise ValueError(f"cue {i}: need finite 0 <= start < end")
-        if prev_end is not None and start < prev_end:
-            raise ValueError(f"cue {i}: overlaps or is out of order")
         if not str(c.get("text", "")).strip():
             raise ValueError(f"cue {i}: empty text")
-        prev_end = end
+        rows.append({**c, "start": start, "end": end})
+    rows.sort(key=lambda c: (c["start"], c["end"]))
+    prev_end = None
+    for row in rows:
+        if prev_end is not None and row["start"] < prev_end:
+            row["start"] = prev_end
+            if row["end"] <= row["start"]:
+                row["end"] = row["start"] + 0.1
+        prev_end = row["end"]
     return rows
 
 

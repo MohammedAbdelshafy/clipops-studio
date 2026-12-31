@@ -58,7 +58,9 @@ def strip_bidi_controls(text):
 
 
 def wrap_caption(text, *, max_line=MAX_LINE, max_lines=2):
-    """Wrap one caption into <=max_lines lines of <=max_line chars.
+    """Wrap one caption into <=max_lines lines, aiming for <=max_line
+    chars per line (overflow text is appended to the last line, which
+    may then exceed max_line — check_rtl flags it; nothing is dropped).
 
     Never ends a line with a binding word (و/في/من/the/to...) when an
     alternative break exists, and strips bidi controls first. Words longer

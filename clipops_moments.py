@@ -86,9 +86,16 @@ def propose_clips(cues, *, count=3, min_seconds=15, max_seconds=60):
                             "starts_on_sentence": starts_clean,
                             "ends_on_sentence": ends_clean,
                             "text": " ".join(str(c["text"]) for c in group)})
-    rejected = [{"start": w["start"], "end": w["end"],
-                 "reason": "near-empty transcript window"}
-                for w in windows if len(w["text"].split()) < 5]
+    rejected, _seen_rejected = [], set()
+    for w in windows:
+        if len(w["text"].split()) >= 5:
+            continue
+        bucket = (round(w["start"]), round(w["end"]))
+        if bucket in _seen_rejected:
+            continue
+        _seen_rejected.add(bucket)
+        rejected.append({"start": w["start"], "end": w["end"],
+                         "reason": "near-empty transcript window"})
     windows = [w for w in windows if len(w["text"].split()) >= 5]
     windows.sort(key=lambda w: w["score"], reverse=True)
     top = windows[0]["score"] if windows else 0.0

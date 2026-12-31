@@ -30,7 +30,10 @@ def _escape_ass(text):
     escapes; unescaped transcript text could move/resize captions or break
     rendering. libass renders \\{ and \\} literally.
     """
-    return (str(text).replace("\\", "\\\\")
+    # Newlines first: a raw line break in cue/word text would inject a
+    # fake Dialogue: event line into the .ass file.
+    cleaned = str(text).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return (cleaned.replace("\\", "\\\\")
             .replace("{", "\\{").replace("}", "\\}"))
 
 
@@ -49,8 +52,14 @@ def build_ass(cues, *, style="bold_punch", width=1080, height=1920):
              f"Style: ClipOps,{font},{size},{primary},{outline},{bold},"
              f"{align},{margin_v},3,1", "", "[Events]",
              "Format: Layer, Start, End, Style, Text"]
-    for cue in cues:
-        text = _escape_ass(cue["text"]).replace("\n", r"\N")
+    import math
+    for i, cue in enumerate(cues):
+        start, end = float(cue["start"]), float(cue["end"])
+        if not (math.isfinite(start) and math.isfinite(end)) \
+                or start < 0 or end <= start:
+            raise ValueError(f"cue {i}: need finite 0 <= start < end")
+        text = r"\N".join(_escape_ass(ln) for ln in
+                           str(cue["text"]).replace("\r", "\n").split("\n"))
         words = cue.get("words") or []
         # Per-word \k runs split Arabic into independently shaped runs and
         # break glyph joining; RTL/mixed cues stay plain (pilot path rule).
