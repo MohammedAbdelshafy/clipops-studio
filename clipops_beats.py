@@ -563,8 +563,8 @@ def render_beat_previews(
                         and srt_path.is_file() and not srt_path.is_symlink()
                         and vtt_path.is_file() and not vtt_path.is_symlink()
                         and media_path.stat().st_size > 0
-                        and srt_path.stat().st_size >= 0
-                        and vtt_path.stat().st_size >= 0):
+                        and srt_path.stat().st_size > 0
+                        and vtt_path.stat().st_size > 0):
                     try:
                         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                         hit = manifest.get("cache_key") == key
