@@ -1288,6 +1288,8 @@ const TOOL_BUTTONS = [
   ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
   ['storyboard','Build beat storyboard','Source-anchored beats with cached local frame previews'],
   ['social-intel','Daily social intelligence','Local platform performance + public trend report; read-only'],
+  ['local-ai','Local AI status','Private Ollama model and loopback API availability'],
+  ['ai-creative','AI creative assistant','Local hooks, titles and source-anchored visual ideas'],
   ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
   ['config-logging','Config + logging','Local config and structured log'],
 ];
