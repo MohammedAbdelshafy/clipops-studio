@@ -530,7 +530,10 @@ def render_beat_previews(
                     if target.exists():
                         if target.is_symlink() or not target.resolve().is_relative_to(preview_root):
                             raise ValueError("Invalid beat preview cache path")
-                        shutil.rmtree(target)
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                        else:
+                            target.unlink()
                     start = _number(beat.get("source_start"), "beat source start")
                     end = _number(beat.get("source_end"), "beat source end")
                     if start < 0 or end <= start or end > float(plan["source"]["duration"]) + 0.005:
