@@ -195,8 +195,7 @@ def normalize_row(row: dict[str, Any], filename: str, tz=None) -> dict[str, Any]
     if published is None:
         return None
     views = _num(_pick(row, "views", "view_count", "video_views", "TKPO07", "YTVV06", "YTVP06"))
-    if views is None:
-        return None
+    # Text-first networks may not expose view counts; preserve engagement-only posts.
     account = str(_pick(row, "account", "handle", "username", "channel", "brand") or "default").strip()
     url = _safe_public_url(_pick(row, "post_url", "video_url", "url", "shareurl", "TKPO03", "YTVV05", "YTVP05", "BKPO06"))
     post_id = str(_pick(row, "post_id", "video_id", "id", "TKPO04", "YTVV04", "YTVP04") or "")
@@ -224,9 +223,9 @@ def normalize_row(row: dict[str, Any], filename: str, tz=None) -> dict[str, Any]
         "shares": shares, "saves": saves, "followers": followers,
         "duration_seconds": duration, "average_watch_seconds": average_watch,
         "completion_rate": completion, "total_interactions": total,
-        "engagement_rate": total / views if total is not None and views > 0 else None,
-        "share_rate": shares / views if shares is not None and views > 0 else None,
-        "save_rate": saves / views if saves is not None and views > 0 else None,
+        "engagement_rate": total / views if total is not None and views is not None and views > 0 else None,
+        "share_rate": shares / views if shares is not None and views is not None and views > 0 else None,
+        "save_rate": saves / views if saves is not None and views is not None and views > 0 else None,
         "watch_ratio": average_watch / duration if average_watch is not None and duration and duration > 0 else None,
         "source_file": Path(filename).name,
     }
@@ -265,16 +264,16 @@ def build_report(rows: list[dict[str, Any]], feeds: list[dict[str, str]], genera
         groups[(row["platform"], row["account"])].append(row)
     summaries, recommendations = [], []
     for (platform, account), posts in sorted(groups.items()):
-        views = [p["views"] for p in posts]
+        views = [p["views"] for p in posts if p["views"] is not None]
         engagements = [p["engagement_rate"] for p in posts if p["engagement_rate"] is not None]
         share_rates = [p["share_rate"] for p in posts if p["share_rate"] is not None]
         save_rates = [p["save_rate"] for p in posts if p["save_rate"] is not None]
         retention = [p["completion_rate"] if p["completion_rate"] is not None else p["watch_ratio"]
                      for p in posts if p["completion_rate"] is not None or p["watch_ratio"] is not None]
-        ordered = sorted(posts, key=lambda x: x["views"], reverse=True)
+        ordered = sorted(posts, key=lambda x: x["views"] if x["views"] is not None else -1, reverse=True)
         summary = {
             "platform": platform, "account": account, "post_count": len(posts),
-            "total_views": round(sum(views), 2),
+            "total_views": round(sum(views), 2) if views else None,
             "median_views": round(_median(views), 2) if views else None,
             "median_engagement_rate": _median(engagements),
             "median_share_rate": _median(share_rates),
@@ -424,7 +423,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.extend([
             "",
             f"### {summary['platform']} | {summary['account']}",
-            f"- Posts: {summary['post_count']}; total views in imported sample: {summary['total_views']:,.0f}",
+            (f"- Posts: {summary['post_count']}; total views in imported sample: {summary['total_views']:,.0f}" if summary["total_views"] is not None else f"- Posts: {summary['post_count']}; views unavailable in this platform/export"),
             f"- Median views/post: {summary['median_views']}",
             f"- Median engagement: {summary['median_engagement_rate']}",
             f"- Median share rate: {summary['median_share_rate']}",
@@ -463,13 +462,13 @@ def render_html(report: dict[str, Any]) -> str:
             link = ""
             if post["url"]:
                 link = '<a href="' + html.escape(post["url"], quote=True) + '" rel="noreferrer">Open post</a>'
-            post_items.append("<li><strong>" + html.escape(f"{post['views']:,.0f}") +
+            post_items.append("<li><strong>" + html.escape(f"{post['views']:,.0f}" if post["views"] is not None else "views unavailable") +
                               " views</strong> | " + title + " " + link + "</li>")
         section = (
             '<section class="card"><h2>' + html.escape(summary["platform"]) + " | " +
             html.escape(summary["account"]) + "</h2><p>" +
             str(summary["post_count"]) + " posts | " +
-            html.escape(f"{summary['total_views']:,.0f}") + " imported views</p><p>Median views: " +
+            (html.escape(f"{summary['total_views']:,.0f}") if summary["total_views"] is not None else "views unavailable in this export") + "</p><p>Median views: " +
             html.escape(str(summary["median_views"])) + " | Engagement: " +
             html.escape(str(summary["median_engagement_rate"])) + " | Share rate: " +
             html.escape(str(summary["median_share_rate"])) + "</p><p class=\"muted\">Sample: " +
