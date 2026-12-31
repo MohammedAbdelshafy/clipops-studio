@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shutil
 from typing import Any
 
 from clipops_cache import hash_file
@@ -438,6 +439,186 @@ def _timestamp_for(beat: dict[str, Any]) -> float:
         return (float(beat["source_start"]) + float(beat["source_end"])) / 2
     selected = max(ranges, key=lambda row: row["source_end"] - row["source_start"])
     return (float(selected["source_start"]) + float(selected["source_end"])) / 2
+
+
+def render_beat_previews(
+    source: str | Path,
+    plan: dict[str, Any],
+    segments: list[dict[str, Any]],
+    output_directory: str | Path,
+    render_settings: dict[str, Any] | None = None,
+    *,
+    source_sha256: str | None = None,
+    render_fn=None,
+) -> dict[str, Any]:
+    """Render independent cached beat preview MP4s through ClipOps' renderer.
+
+    These are review previews, not final exports. The normal project render/QC/
+    exact-output approval path remains authoritative. render_fn is injectable
+    for hermetic tests; production lazily imports pilot_edit.render.
+    """
+    requested_source = Path(source).expanduser()
+    if requested_source.is_symlink() or not requested_source.is_file():
+        raise ValueError("Beat preview source must be a regular local media file")
+    src = requested_source.resolve(strict=True)
+    if not isinstance(plan, dict) or not isinstance(plan.get("beats"), list):
+        raise ValueError("A valid storyboard plan is required")
+    if not isinstance(segments, list) or len(segments) > MAX_SEGMENTS:
+        raise ValueError("Beat preview transcript is missing or exceeds the cue limit")
+    settings = dict(render_settings or {})
+    if render_fn is None:
+        from pilot_edit import render as render_fn
+
+    out = Path(output_directory).expanduser()
+    if out.is_symlink():
+        raise ValueError("Beat preview output directory cannot be a symlink")
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    out = out.resolve(strict=True)
+    preview_root = out / "beat-previews"
+    if preview_root.is_symlink():
+        raise ValueError("Beat preview cache cannot be a symlink")
+    preview_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    preview_root = preview_root.resolve(strict=True)
+    if not preview_root.is_relative_to(out):
+        raise ValueError("Beat preview cache must stay inside the storyboard folder")
+
+    digest = source_sha256 or hash_file(src)
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Source SHA-256 must be 64 lowercase hexadecimal characters")
+    completed = []
+    cached = 0
+    failures = 0
+
+    for beat in plan["beats"]:
+        if not isinstance(beat, dict) or not re.fullmatch(r"beat_[0-9a-f]{14}", str(beat.get("id", ""))):
+            raise ValueError("Storyboard contains an invalid beat ID")
+        key = beat_render_cache_key(
+            src, beat, {"renderer": "clipops-pilot-edit-v1", **settings},
+            source_sha256=digest,
+        )
+        dirname = f'{beat["id"]}-{key[:16]}'
+        target = preview_root / dirname
+        lock_path = preview_root / f".{dirname}.lock"
+        if target.is_symlink():
+            raise ValueError("Beat preview cache entry cannot be a symlink")
+
+        hit = False
+        error = None
+        try:
+            with serialised(lock_path):
+                manifest_path = target / "preview.json"
+                media_path = target / "clip.mp4"
+                srt_path = target / "captions.srt"
+                vtt_path = target / "captions.vtt"
+                if (target.is_dir() and not target.is_symlink()
+                        and manifest_path.is_file() and not manifest_path.is_symlink()
+                        and media_path.is_file() and not media_path.is_symlink()
+                        and srt_path.is_file() and not srt_path.is_symlink()
+                        and vtt_path.is_file() and not vtt_path.is_symlink()
+                        and media_path.stat().st_size > 0
+                        and srt_path.stat().st_size >= 0
+                        and vtt_path.stat().st_size >= 0):
+                    try:
+                        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                        hit = manifest.get("cache_key") == key
+                    except (OSError, ValueError, json.JSONDecodeError):
+                        hit = False
+
+                if not hit:
+                    if target.exists():
+                        if target.is_symlink() or not target.resolve().is_relative_to(preview_root):
+                            raise ValueError("Invalid beat preview cache path")
+                        shutil.rmtree(target)
+                    start = _number(beat.get("source_start"), "beat source start")
+                    end = _number(beat.get("source_end"), "beat source end")
+                    if start < 0 or end <= start or end > float(plan["source"]["duration"]) + 0.005:
+                        raise ValueError("Beat preview source interval is invalid")
+                    visible = beat.get("visible_ranges")
+                    if not isinstance(visible, list) or not visible:
+                        raise ValueError("Beat preview has no retained source ranges")
+                    retained = []
+                    for item in visible:
+                        if not isinstance(item, dict):
+                            raise ValueError("Beat preview retained range is invalid")
+                        a = _number(item.get("source_start"), "retained start")
+                        b = _number(item.get("source_end"), "retained end")
+                        if a < start - 0.005 or b > end + 0.005 or b <= a:
+                            raise ValueError("Beat preview retained range is outside its beat")
+                        retained.append((a, b))
+                    retained.sort()
+                    cuts = []
+                    cursor = start
+                    for a, b in retained:
+                        if a > cursor + 0.001:
+                            cuts.append([cursor, a])
+                        cursor = max(cursor, b)
+                    if cursor < end - 0.001:
+                        cuts.append([cursor, end])
+
+                    temporary = Path(tempfile.mkdtemp(prefix=f".{dirname}.", dir=preview_root))
+                    try:
+                        output = temporary / "clip.mp4"
+                        result = render_fn(
+                            src, output, start, end, segments,
+                            remove_ranges=cuts,
+                            **settings,
+                        )
+                        for required in (output, output.with_suffix(".srt"), output.with_suffix(".vtt")):
+                            if required.is_symlink() or not required.is_file() or required.stat().st_size == 0:
+                                raise RuntimeError("Beat renderer did not create a complete MP4/SRT/VTT preview")
+                        metadata = {
+                            "cache_key": key,
+                            "beat_id": beat["id"],
+                            "source_sha256": digest,
+                            "renderer": "clipops-pilot-edit-v1",
+                            "result": {
+                                "duration": result.get("duration"),
+                                "dimensions": result.get("dimensions"),
+                                "encoder": result.get("encoder"),
+                            } if isinstance(result, dict) else {},
+                            "review_only": True,
+                            "approved": False,
+                            "final_export": False,
+                        }
+                        _atomic_write(temporary / "preview.json",
+                                      json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+                        os.chmod(output, 0o600)
+                        os.chmod(output.with_suffix(".srt"), 0o600)
+                        os.chmod(output.with_suffix(".vtt"), 0o600)
+                        os.replace(temporary, target)
+                    finally:
+                        if temporary.exists():
+                            shutil.rmtree(temporary, ignore_errors=True)
+                    if not (target / "clip.mp4").is_file():
+                        raise RuntimeError("Beat preview promotion failed")
+
+            beat["preview_video"] = f"beat-previews/{dirname}/clip.mp4"
+            beat["preview_srt"] = f"beat-previews/{dirname}/captions.srt"
+            beat["preview_vtt"] = f"beat-previews/{dirname}/captions.vtt"
+            beat["preview_render_key"] = key
+            beat["preview_cache_hit"] = hit
+            beat["preview_render_status"] = "cached" if hit else "rendered"
+            cached += int(hit)
+            completed.append(beat["id"])
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
+            beat["preview_video"] = None
+            beat["preview_render_key"] = key
+            beat["preview_cache_hit"] = False
+            beat["preview_render_status"] = "failed"
+            beat["preview_render_error"] = str(exc)[:200]
+            failures += 1
+
+    return {
+        "beat_count": len(plan["beats"]),
+        "rendered_count": len(completed) - cached,
+        "cached_count": cached,
+        "failure_count": failures,
+        "completed_beat_ids": completed,
+        "preview_root": str(preview_root),
+        "review_only": True,
+        "approved": False,
+        "final_export": False,
+    }
 
 
 def build_storyboard_html(plan: dict[str, Any]) -> str:
