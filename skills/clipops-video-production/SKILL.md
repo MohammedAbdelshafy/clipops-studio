@@ -66,7 +66,7 @@ If an essential parameter is absent, use the current project/platform defaults a
 1. Use **Tools → Astra 6.3 review** when the project contains an immutable timed transcript.
 2. Review candidate evidence coverage, verbatim excerpts, structural warnings and the required human-review checklist.
 3. Treat heuristic candidates and evidence-coverage percentages as review prioritization only; they are not a virality prediction or editorial approval.
-4. The Astra report is saved outside the project folder and is read-only. It is not a media QC pass, rights clearance or publish permission.
+4. The Astra report is saved under the project's private `.clipops-tools/astra-reports/` artifact folder and does not alter project state or timeline. It is not a media QC pass, rights clearance or publish permission.
 
 ### 5. Render, inspect and revise
 
