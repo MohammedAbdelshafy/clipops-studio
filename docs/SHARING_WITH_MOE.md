@@ -16,7 +16,7 @@ git clone <authorized-repository-url> clipops-studio
 cd clipops-studio
 git checkout feature/beat-storyboard-cache-20261231
 bash tools/install-clipops-macos.sh
-bash START_CLIPOPS.sh
+bash START_CLIPOPS_AUTOUPDATE.sh
 ```
 
 3. Optional local AI:
@@ -29,15 +29,11 @@ bash tools/install-local-ai-macos.sh
 
 ## Keeping both computers current
 
-When the shared branch is updated and tested, commit the changes and push them to the shared branch. On each computer, stop Studio, preserve or commit local code changes, then run:
+When Moe (or you) starts Studio with `bash START_CLIPOPS_AUTOUPDATE.sh`, the wrapper checks the shared branch first and fast-forwards automatically when the checkout is clean. The Windows WSL launcher now uses the same wrapper.
 
-```bash
-bash tools/update-clipops-checkout.sh feature/beat-storyboard-cache-20261231
-```
+The updater verifies repository origin and branch, fetches only the configured feature branch, preserves the previous commit as a backup branch and applies a fast-forward only. It refuses to reset, stash, clean or overwrite local changes. If there are local source changes, untracked files, a network failure or a branch divergence, it prints that the update was skipped and launches the local revision without discarding anything. Set `CLIPOPS_AUTO_UPDATE=0` to disable the startup check.
 
-The updater verifies repository origin, branch and clean worktree, fetches only that branch, preserves the previous commit as a backup branch and applies a fast-forward only. It refuses to reset, stash, clean or overwrite local changes.
-
-Windows should pull the same branch with Git only after preserving local changes. The updater shares application code; it is not a project/media synchronizer.
+The updater shares application code only; it is not a project/media synchronizer. The private footage, render caches, reports and model weights stay on each machine.
 
 ## Version parity
 
