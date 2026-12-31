@@ -146,6 +146,52 @@ class BeatStoryboardTests(unittest.TestCase):
         self.assertEqual(beat["source_ranges"], [[1.0, 3.0]])
         self.assertIn("candidate boundary trims", " ".join(beat["warnings"]))
 
+    def test_beat_video_previews_cache_independently_and_invalidate_on_settings(self):
+        plan = self.plan({"id": "c01", "start": 0, "end": 8, "remove_ranges": [[3, 4]]})
+        output = self.root / "storyboards" / plan["plan_id"]
+        settings = {
+            "style": "podcast", "platform": "shorts",
+            "resolution": 720, "framing": "contain",
+            "brand": {}, "speaker_positions": {},
+            "cleanup": False, "push_in": False, "encoder": "cpu",
+        }
+        calls = []
+
+        def fake_render(source, target, start, end, segments, **kwargs):
+            calls.append({"start": start, "end": end, "settings": kwargs})
+            Path(target).write_bytes(b"synthetic-mp4")
+            Path(target).with_suffix(".srt").write_text("1\\n00:00:00,000 --> 00:00:00,100\\nPreview\\n")
+            Path(target).with_suffix(".vtt").write_text("WEBVTT\\n")
+            return {"duration": end - start, "dimensions": [720, 1280], "encoder": "libx264"}
+
+        first = clipops_beats.render_beat_previews(
+            self.source, plan, self.cues(), output, settings, render_fn=fake_render
+        )
+        self.assertEqual(first["rendered_count"], first["beat_count"])
+        self.assertEqual(first["cached_count"], 0)
+        self.assertEqual(first["failure_count"], 0)
+        self.assertEqual(len(calls), first["beat_count"])
+        self.assertTrue(all("remove_ranges" in call["settings"] for call in calls))
+
+        second_plan = self.plan({"id": "c01", "start": 0, "end": 8, "remove_ranges": [[3, 4]]})
+        second = clipops_beats.render_beat_previews(
+            self.source, second_plan, self.cues(), output, settings, render_fn=fake_render
+        )
+        self.assertEqual(second["cached_count"], first["beat_count"])
+        self.assertEqual(second["rendered_count"], 0)
+        self.assertEqual(len(calls), first["beat_count"])
+        self.assertTrue(all(beat.get("preview_video") for beat in second_plan["beats"]))
+
+        changed = {**settings, "style": "gaming"}
+        third_plan = self.plan({"id": "c01", "start": 0, "end": 8, "remove_ranges": [[3, 4]]})
+        third = clipops_beats.render_beat_previews(
+            self.source, third_plan, self.cues(), output, changed, render_fn=fake_render
+        )
+        self.assertEqual(third["rendered_count"], first["beat_count"])
+        self.assertEqual(len(calls), first["beat_count"] * 2)
+        self.assertFalse(third["approved"])
+        self.assertFalse(third["final_export"])
+
     def test_storyboard_preview_is_local_cached_and_html_escaped(self):
         plan = clipops_beats.build_storyboard_plan(
             [{"start": 0, "end": 2, "text": "<script>alert(1)</script> spoken words"}],
