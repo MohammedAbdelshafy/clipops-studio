@@ -2,6 +2,7 @@
 """Chromium smoke for Studio tools, storyboard, social intelligence and approval artifacts."""
 import json
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -101,6 +102,7 @@ def main():
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(
+                    executable_path=os.environ.get("CLIPOPS_CHROMIUM") or None,
                     headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
                 context = browser.new_context(viewport={"width": 1365, "height": 950},
                                                accept_downloads=True)
@@ -112,13 +114,14 @@ def main():
                 page.goto(url + f"/#desk/{PROJECT_ID}")
                 expect(page.get_by_role("heading", name="Round Four UI Smoke")).to_be_visible(timeout=10000)
                 page.locator('button[data-tab="tools"]').click()
-                expect(page.locator("button[data-tool]")).to_have_count(34)
+                expect(page.locator("button[data-tool]")).to_have_count(38)
 
                 tools = [
                     "transcript-edit", "reframe", "caption-ass", "brand-check",
                     "proxy-generate", "approval-pack", "watermark-plan",
                     "archive-restore", "autosave", "render-cache",
                     "update-check", "config-logging", "storyboard", "beat-preview", "astra-review", "social-intel", "local-ai",
+                    "instruction-plan", "social-pack", "meta-pack", "loop-plan",
                 ]
                 for tool in tools:
                     button = page.locator(f'button[data-tool="{tool}"]')
@@ -126,7 +129,20 @@ def main():
                     if tool == "transcript-edit":
                         page.locator("#tool-delete-indexes").fill("1 2")
                         page.locator("#tool-delete-ranges").fill("0.5, 0.9")
-                    button.click()
+                    elif tool == "instruction-plan":
+                        page.locator("#tool-instruction").fill(
+                            "find strongest 2 moments, 30-60 second vertical clips, Arabic captions, export approved")
+                    elif tool in ("social-pack", "meta-pack"):
+                        page.locator("#tool-locale").fill("Cairo, Egypt")
+                    tool_response = None
+                    if tool in ("social-pack", "meta-pack"):
+                        with page.expect_response(lambda response:
+                                response.url.endswith("/tools/" + tool)
+                                and response.request.method == "POST") as response_info:
+                            button.click()
+                        tool_response = response_info.value.json()
+                    else:
+                        button.click()
                     expect(page.locator(".tool-result h3")).to_have_text(tool, timeout=45000)
                     expect(page.locator(".tool-progress")).to_have_count(0)
                     summary = page.locator(".tool-result p").first.inner_text()
@@ -207,10 +223,29 @@ def main():
                         expect(intel_page.locator("h1")).to_have_text("ClipOps Daily Social Intelligence")
                         expect(intel_page.locator("body")).to_contain_text("No analytics imported yet")
                         intel_page.close()
+                    elif tool == "instruction-plan":
+                        plan = json.loads(page.locator(".tool-json").inner_text())
+                        assert plan.get("operations"), plan
+                        assert plan.get("executes") is False, plan
+                    elif tool == "social-pack":
+                        pack = tool_response.get("result", {})
+                        assert pack.get("posted") is False, pack
+                        assert {"instagram_reels", "facebook_reels", "tiktok", "youtube_shorts"}.issubset(pack.get("variants", {})), pack
+                    elif tool == "meta-pack":
+                        pack = tool_response.get("result", {})
+                        manifest = pack.get("manifest", {})
+                        assert pack.get("posted") is False, pack
+                        assert manifest.get("publish") is False and manifest.get("api_calls") == 0, manifest
+                        assert manifest.get("approval", {}).get("approved") is False, manifest
+                        assert "approval gate closed" in summary.lower()
+                    elif tool == "loop-plan":
+                        loop = json.loads(page.locator(".tool-json").inner_text())
+                        assert loop.get("rendered") is False, loop
+                        assert loop.get("render_command_plan") is None, loop
                     print(f"PASS {tool}: {summary[:150]}", flush=True)
 
                 assert not errors, errors
-                print("PASS Chromium: Tools tab, 17 live modules incl cached beat-video previews, Astra 6.3, social intelligence and local AI status", flush=True)
+                print("PASS Chromium: Tools tab, 21 tested modules incl. storyboard/beat cache, Astra, social intelligence, deterministic instruction planner, Meta dry-run and loop plan", flush=True)
         finally:
             server.shutdown()
             server.server_close()

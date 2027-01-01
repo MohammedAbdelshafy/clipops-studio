@@ -140,7 +140,7 @@ function setNav() {
 }
 function setClip(project, newId) {
   if (state.project?.id !== project.id) {
-    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null; state.editHistory = null;
+    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null; state.editHistory = null; state.captionUndo = []; state.toolResult = null;
   }
   state.project = project;
   const preferred = newId || state.clipId;
@@ -231,10 +231,10 @@ function progress(p) {
   if (!p.busy && p.status !== 'processing') return '';
   const stage = typeof p.stage === 'string' ? p.stage.replaceAll('_',' ') : 'Processing';
   let value = p.progress;
-  if (value && typeof value === 'object') value = Number(value.completed ?? value.done) / Number(value.total);
+  if (value && typeof value === 'object') value = 100 * Number(value.completed ?? value.done) / Number(value.total);
   const measured = typeof value === 'number' && Number.isFinite(value);
   const eta = p.eta?.eta_seconds_range ? ` · ETA ~${clock(p.eta.eta_seconds_range[0])}–${clock(p.eta.eta_seconds_range[1])} (estimate)` : '';
-  return `<div class="progress" role="status"><progress ${measured ? `value="${Math.min(100, value)}" max="100"` : ''}></progress>${escapeText(stage + eta)}</div>`;
+  return `<div class="progress" role="status"><progress ${measured ? `value="${Math.max(0, Math.min(100, value))}" max="100"` : ''}></progress>${escapeText(stage + eta)}</div>`;
 }
 function candidateRows() {
   const rows = state.project.candidates.map((c,i) => ({c, rank:i + 1})).filter(({c}) => state.filter === 'all' || c.review === state.filter);
@@ -465,7 +465,7 @@ function settings() {
             aria-label="Caption color for ${escapeText(speaker)}"></label>`).join('')}</div>
       </section>`
     : '<p class="hint wide">Add speaker labels to transcript cues to configure individual caption colors.</p>';
-  return `<form id="settings-form"><div class="form-grid">${formField('Editing style',`<select name="style">${options(styles,p.style)}</select>`)}${formField('Export format',`<select name="platform">${options(platforms,p.platform)}</select>`)}${formField('Canvas resolution',`<select name="resolution">${options({720:'720p',1080:'1080p',2160:'4K · source-supported'},p.resolution || 1080)}</select>`)}${formField('Framing',`<select name="framing">${options({contain:'Keep the full frame',crop:'Center crop',faces:'Face-guided crop',speaker:'Follow labeled speakers',split:'Two-speaker layout'},p.framing || 'contain')}</select>`)}${formField('Video encoder',`<select name="encoder">${options({auto:'Auto · CPU',cpu:'CPU · libx264',qsv:'Intel Quick Sync',nvenc:'NVIDIA NVENC'},p.encoder || 'auto')}</select><small class="hint">Explicit hardware choices are compared with a short synthetic CPU encode. Failures fall back to CPU; benchmark representative footage on this computer.</small>`,true)}${formField('Caption font',`<select name="font"><option value="">Style default</option>${options(fonts,brand.font)}</select>`)}${formField('Brand accent',`<input name="accent" placeholder="#A4DC66" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.accent)}">`)}${formField('Caption text color',`<input name="text" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.text)}">`)}${formField('Fill color',`<input name="background" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.background)}">`)}${speakerPaletteField}${formField('Speaker positions',`<input name="positions" placeholder='{"Host":0.28,"Guest":0.72}' value="${escapeText(Object.keys(p.speaker_positions || {}).length ? JSON.stringify(p.speaker_positions) : '')}"><small class="hint">Use transcript speaker labels and horizontal positions from 0 to 1.</small>`,true)}<label class="check"><input type="checkbox" name="cleanup" ${p.cleanup ? 'checked' : ''}> Reduce background noise</label><label class="check"><input type="checkbox" name="push_in" ${p.push_in ? 'checked' : ''}> Add a gentle push-in</label></div><div class="form-footer"><button class="button dark" ${p.busy ? 'disabled' : ''}>Save render settings</button><small class="hint">Changed settings require a new render and review.</small></div></form><div class="form-footer">${button('purge','Delete local project','danger',p.busy)}</div>`;
+  return `<form id="settings-form"><div class="form-grid">${formField('Editing style',`<select name="style">${options(styles,p.style)}</select>`)}${formField('Export format',`<select name="platform">${options(platforms,p.platform)}</select>`)}${formField('Canvas resolution',`<select name="resolution">${options({720:'720p',1080:'1080p',2160:'4K · source-supported'},p.resolution || 1080)}</select>`)}${formField('Framing',`<select name="framing">${options({contain:'Keep the full frame',crop:'Center crop',faces:'Face-guided crop',speaker:'Follow labeled speakers',split:'Two-speaker layout'},p.framing || 'contain')}</select>`)}${formField('Video encoder',`<select name="encoder">${options({auto:'Auto · CPU',cpu:'CPU · libx264',qsv:'Intel Quick Sync',nvenc:'NVIDIA NVENC',videotoolbox:'Apple VideoToolbox'},p.encoder || 'auto')}</select><small class="hint">Explicit hardware choices are compared with a short synthetic CPU encode. Failures fall back to CPU; benchmark representative footage on this computer.</small>`,true)}${formField('Caption font',`<select name="font"><option value="">Style default</option>${options(fonts,brand.font)}</select>`)}${formField('Brand accent',`<input name="accent" placeholder="#A4DC66" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.accent)}">`)}${formField('Caption text color',`<input name="text" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.text)}">`)}${formField('Fill color',`<input name="background" placeholder="Style default" maxlength="7" pattern="#[0-9A-Fa-f]{6}" value="${escapeText(brand.background)}">`)}${speakerPaletteField}${formField('Speaker positions',`<input name="positions" placeholder='{"Host":0.28,"Guest":0.72}' value="${escapeText(Object.keys(p.speaker_positions || {}).length ? JSON.stringify(p.speaker_positions) : '')}"><small class="hint">Use transcript speaker labels and horizontal positions from 0 to 1.</small>`,true)}<label class="check"><input type="checkbox" name="cleanup" ${p.cleanup ? 'checked' : ''}> Reduce background noise</label><label class="check"><input type="checkbox" name="push_in" ${p.push_in ? 'checked' : ''}> Add a gentle push-in</label></div><div class="form-footer"><button class="button dark" ${p.busy ? 'disabled' : ''}>Save render settings</button><small class="hint">Changed settings require a new render and review.</small></div></form><div class="form-footer">${button('purge','Delete local project','danger',p.busy)}</div>`;
 }
 function review() {
   const c = current();
@@ -1274,7 +1274,7 @@ const TOOL_BUTTONS = [
   ['accessibility','Accessibility pack','SRT, VTT, transcript'],
   ['estimator','Render estimate','Time + size, labelled estimate'],
   ['templates','Client templates','Saved per-client styles'],
-  ['queue','Batch queue','Queued jobs + counts'],
+  ['queue','Batch queue (diagnostic)','Queue file check — renders use studio queue'],
   ['delivery-pack','Verify delivery pack','Approved clips pack check'],
   ['transcript-edit','Transcript edit proposal','Keep ranges from selected word cuts'],
   ['reframe','Smart reframe','9:16 crop + scene-change evidence'],
@@ -1285,7 +1285,7 @@ const TOOL_BUTTONS = [
   ['watermark-plan','Watermark plan','Preview stamped; final clean by default'],
   ['archive-restore','Backup + verify restore','Metadata and captions; no video duplication'],
   ['autosave','Save recovery snapshot','Local recovery copy; never auto-applied'],
-  ['render-cache','Render cache lookup','Hash-based lookup for current settings'],
+  ['render-cache','Render cache (diagnostic)','Lookup only — not yet wired into candidate renders'],
   ['storyboard','Build beat storyboard','Source-anchored beats with cached local frame previews'],
   ['beat-preview','Render beat previews','Separate cached 720p MP4 previews using the existing FFmpeg editor renderer'],
   ['astra-review','Astra 6.3 review','Transcript-grounded evidence ranking and editorial checks; read-only'],
@@ -1294,6 +1294,10 @@ const TOOL_BUTTONS = [
   ['ai-creative','AI creative assistant','Local hooks, titles and source-anchored visual ideas'],
   ['update-check','Check for updates','Fetch/report only; never pulls or merges'],
   ['config-logging','Config + logging','Local config and structured log'],
+  ['instruction-plan','Plan from instruction','Describe the edit; get editable steps'],
+  ['social-pack','Social pack','IG/FB/TikTok/Shorts copy EN+AR, safe zones'],
+  ['meta-pack','Meta pack','IG vs FB, cross-post list, dry-run manifest'],
+  ['loop-plan','Loop plan','Loop score + seamless crossfade plan'],
 ];
 function toolArtifacts(result) {
   const data = result?.result || {};
@@ -1324,7 +1328,10 @@ function toolsPanel() {
     ${formField('Transcript time ranges to delete (start,end seconds)',`<textarea id="tool-delete-ranges" rows="2" placeholder="e.g. 12.4, 13.2"></textarea>`)}
     ${formField('Focal X (0–1)',`<input id="tool-focal-x" type="number" min="0" max="1" step="0.01" value="0.5">`)}
     ${formField('Focal Y (0–1)',`<input id="tool-focal-y" type="number" min="0" max="1" step="0.01" value="0.5">`)}
-    ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}</div>
+    ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}
+    ${formField('Edit instruction (EN/AR)',`<input id="tool-instruction" maxlength="300" placeholder="Find strongest 10 moments, 30-60 second vertical clips, Arabic captions, export approved">`)}
+    ${formField('Locale for hashtags (optional)',`<input id="tool-locale" maxlength="80" placeholder="e.g. Cairo, Egypt">`)}
+    ${formField('Past metrics CSV (optional, learning loop)',`<textarea id="tool-metrics-csv" rows="3" placeholder="platform,clip,views,likes,comments,shares,saves,watch_through,hook_type,duration_s"></textarea>`)}</div>
     ${progress}
     <div class="tool-grid">${grid}</div>
     <div class="actions">${button('template-save','Save current style as template','',state.toolBusy)}${button('shortcuts','Keyboard shortcuts')}</div>
@@ -1355,13 +1362,19 @@ async function runTool(tool) {
     focal_x:Number($('#tool-focal-x')?.value ?? 0.5),
     focal_y:Number($('#tool-focal-y')?.value ?? 0.5),
     watermark_text:$('#tool-watermark-text')?.value || 'PREVIEW',
+    instruction:$('#tool-instruction')?.value || '',
+    locale:$('#tool-locale')?.value || '',
+    metrics_csv:$('#tool-metrics-csv')?.value || '',
     fetch:true};
   state.toolBusy = tool; state.toolStartedAt = performance.now(); drawTab();
   updateToolProgress(tool);
   state.toolTimer = setInterval(() => updateToolProgress(tool), 500);
+  const toolProjectId = state.project?.id || null;
   try {
     const url = state.project ? projectUrl('tools/' + tool) : '/api/tools/' + tool;
-    state.toolResult = await api(url, payload);
+    const toolOutcome = await api(url, payload);
+    if ((state.project?.id || null) !== toolProjectId) return;  // switched mid-run: drop stale result
+    state.toolResult = toolOutcome;
     const seconds = Number(state.toolResult.seconds);
     if (Number.isFinite(seconds) && seconds > 0) state.toolTimings[tool] = seconds;
     notice(state.toolResult.summary);
@@ -1382,6 +1395,7 @@ function shortcutsDialog() {
 }
 document.addEventListener('keydown', async event => {
   const typing = event.target.matches?.('input, textarea, select, [contenteditable]');
+  if ($('#dialog')?.open) return;  // no shortcuts behind a modal, including undo/redo
   const modifier = event.ctrlKey || event.metaKey;
   if (modifier && !typing && event.key.toLowerCase() === 'z') {
     event.preventDefault();
@@ -1397,6 +1411,7 @@ document.addEventListener('keydown', async event => {
     return;
   }
   if (typing || modifier || event.altKey) return;
+  if (event.target.matches?.('button, a, select') && (event.key === ' ' || /^[1-6]$/.test(event.key))) return;
   try {
     if (event.key === '?') shortcutsDialog();
     else if (event.key === ' ' && $('#video')) { event.preventDefault(); const v = $('#video'); v.paused ? v.play() : v.pause(); }
