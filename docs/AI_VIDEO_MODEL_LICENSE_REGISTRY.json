@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "id": "sand-ai/MAGI-2",
+      "display_name": "MAGI-2",
+      "release_family": "magi-2-482b",
+      "parameter_count": 482000000000,
+      "weight_license": "MAGI Model Community License Agreement v1.0",
+      "license_release_date": "2026-12-29",
+      "commercial_use": "requires_separate_written_agreement",
+      "commercial_internal_evaluation_allowed_without_agreement": false,
+      "commercial_output_allowed_without_agreement": false,
+      "can_train_other_models_on_outputs_without_permission": false,
+      "native_bf16_gpu_count": 8,
+      "native_bf16_memory_gb_per_gpu_approx": 240,
+      "transformer_checkpoint_gb_approx": 965,
+      "text_encoder_checkpoint_gb_approx": 56,
+      "official_inference_repository": "https://github.com/SandAI-org/MAGI-2",
+      "weights_repository": "https://huggingface.co/sand-ai/MAGI-2",
+      "license_url": "https://huggingface.co/sand-ai/MAGI-2/blob/main/LICENSE",
+      "status": "blocked_for_commercial_use_without_written_license",
+      "notes": "Review all separately sourced component licenses and provider/service terms."
+    },
+    {
+      "id": "sand-ai/MAGI-2-preview",
+      "display_name": "MAGI-2 Preview",
+      "release_family": "magi-2-preview-114b",
+      "parameter_count": 114000000000,
+      "weight_license": "Apache-2.0 (verify all third-party checkpoint components separately)",
+      "commercial_use": "review_component_and_asset_licenses_before_any_business_use",
+      "commercial_internal_evaluation_allowed_without_agreement": null,
+      "commercial_output_allowed_without_agreement": null,
+      "native_bf16_gpu_count": 8,
+      "native_bf16_memory_gb_per_gpu_approx": null,
+      "transformer_checkpoint_gb_approx": 228,
+      "full_checkpoint_set_gb_approx": 307,
+      "official_inference_repository": "https://github.com/sandai-org/magi-2-preview",
+      "weights_repository": "https://huggingface.co/sand-ai/MAGI-2-preview",
+      "license_url": "https://github.com/sandai-org/magi-2-preview/blob/main/LICENSE",
+      "status": "requires_component_license_review",
+      "notes": "Distinct model and codebase. The repo README describes 10-second T2V/I2V and sound generation."
+    }
+  ]
+}

@@ -16,3 +16,6 @@ out/
 media/
 .venv/
 evidence/
+.google-drive-oauth.json
+clipops.json
+clipops.log

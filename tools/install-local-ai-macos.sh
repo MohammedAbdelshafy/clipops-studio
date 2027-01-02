@@ -14,7 +14,7 @@ export OLLAMA_HOST="127.0.0.1:11434"
 tags="$(curl --fail --silent --show-error --max-time 3 http://127.0.0.1:11434/api/tags 2>/dev/null || true)"
 if [[ -z "$tags" ]]; then
   echo "Starting Ollama on loopback only..."
-  (OLLAMA_HOST="$OLLAMA_HOST" ollama serve >/dev/null 2>&1 &) 
+  (OLLAMA_HOST="$OLLAMA_HOST" ollama serve >/dev/null 2>&1 &)
   for _ in {1..30}; do
     sleep 2
     tags="$(curl --fail --silent --show-error --max-time 3 http://127.0.0.1:11434/api/tags 2>/dev/null || true)"

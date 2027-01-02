@@ -111,7 +111,7 @@ class Round2Logic(unittest.TestCase):
         from clipops_caption_styles import build_ass
         karaoke = build_ass([{**CUES[0], "words": WORDS[:3]}], style="karaoke")
         self.assertIn(r"{\k", karaoke)
-        self.assertIn("Geeza Pro", build_ass(CUES, style="arabic_rtl"))
+        self.assertIn("Noto Sans Arabic", build_ass(CUES, style="arabic_rtl"))
 
     def test_brand(self):
         from clipops_brand import check_brand

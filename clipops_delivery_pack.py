@@ -3,6 +3,8 @@ hashtags, and a high-quality thumbnail frame. Graceful skips are reported,
 never silent. Supports --dry-run planning (extra)."""
 from __future__ import annotations
 
+from clipops_media_guard import MEDIA_INPUT_OPTIONS
+
 import logging
 from pathlib import Path
 import shutil
@@ -20,8 +22,8 @@ def extract_thumbnail(video, dest, *, at_seconds=0.5):
         LOG.warning("thumbnail skipped: ffmpeg not found")
         return None
     result = subprocess.run(
-        [ffmpeg, "-v", "error", "-nostdin", "-ss", str(at_seconds),
-         "-i", str(video), "-frames:v", "1", "-q:v", "2", str(dest)],
+        [ffmpeg, "-v", "error", "-nostdin", *MEDIA_INPUT_OPTIONS,
+         "-ss", str(at_seconds), "-i", str(video), "-frames:v", "1", "-q:v", "2", str(dest)],
         capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
     if (result.returncode or not Path(dest).is_file()) and at_seconds > 0:
         return extract_thumbnail(video, dest, at_seconds=0)  # short clip: first frame

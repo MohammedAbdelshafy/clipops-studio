@@ -50,13 +50,17 @@ import clipops_local_ai
 import clipops_astra_workflow as astra_mod
 import clipops_update as update_mod
 import clipops_config as config_mod
+import clipops_instruction as instruction_mod
+import clipops_social as social_mod
 
 TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "thumbnails", "posting", "moments", "broll", "bilingual",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "storyboard", "beat-preview", "astra-review", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "beat-preview", "astra-review",
+         "social-intel", "local-ai", "ai-creative", "update-check", "config-logging",
+         "instruction-plan", "social-pack", "meta-pack", "loop-plan")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -149,7 +153,7 @@ def _now():
 
 # --- client-understandable errors (round 3 #5) ---------------------------
 _FIXES = [
-    (r"ffmpeg|ffprobe", "Install ffmpeg (macOS: brew install ffmpeg), then run Health check."),
+    (r"ffmpeg|ffprobe", "Install ffmpeg (Windows: winget install Gyan.FFmpeg · macOS: brew install ffmpeg · Ubuntu: sudo apt-get install ffmpeg), then run Health check."),
     (r"not found|no such|unavailable|missing", "Refresh the project list; if it persists, re-import the footage."),
     (r"busy|already.*running|queue is full", "Wait for the current job to finish, then try again."),
     (r"disk|space|storage", "Free disk space, then retry. Nothing was overwritten."),
@@ -159,12 +163,24 @@ _FIXES = [
 ]
 
 
+def _redact_paths(text):
+    # Handle Windows extended-length, UNC, drive (both \ and /), and POSIX paths
+    # including spaces up to common delimiters.
+    text = re.sub(r"\\\\\?\\[A-Za-z]:\\(?:[^\"'<>|\r\n]*?\.(?:mp4|mov|mkv|webm|json|srt|vtt|ass|wav|mp3|zip|py|exe|txt|log|png|jpg|ttf|otf)\b|[^\s\"'<>|]+)", "[local file]", text, flags=re.I)
+    text = re.sub(r"\\\\[^\\/\s\"'<>|]+[\\/][^\r\n\"'<>|]*?(?:\.(?:mp4|mov|mkv|webm|json|srt|vtt|ass|wav|mp3|zip|py|exe|txt|log|png|jpg|ttf|otf)\b|(?=\s+(?:and|or|to|from|for|in|at|with)\b|[\"'<>|\r\n]|$))", "[local file]", text, flags=re.I)
+    text = re.sub(r"[A-Za-z]:[\\/][^\r\n\"'<>|]*?(?:\.(?:mp4|mov|mkv|webm|json|srt|vtt|ass|wav|mp3|zip|py|exe|txt|log|png|jpg|ttf|otf)\b|(?=\s+(?:and|or|to|from|for|in|at|with)\b|[\"'<>|\r\n]|$))", "[local file]", text, flags=re.I)
+    text = re.sub(r"[A-Za-z]:[\\/][^\s\"'<>|]+", "[local file]", text)
+    text = re.sub(r"\\\\[^\s\"'<>|]+", "[local file]", text)
+    text = re.sub(r"(/[\w.\-]+)+", "[local file]", text)
+    return text
+
+
 def friendly_error(exc, *, saved="Your project and previous exports were not changed."):
-    message = str(exc).splitlines()[0][:300] if str(exc).strip() else "Something went wrong."
-    # Never leak local paths to the UI.
-    message = re.sub(r"(/[\w.\-]+)+", "[local file]", message)
-    fix = next((f for pattern, f in _FIXES if re.search(pattern, message, re.I)),
+    raw_message = str(exc).splitlines()[0][:300] if str(exc).strip() else "Something went wrong."
+    # Match remediation guidance before redacting local paths (e.g., C:\tools\ffmpeg.exe).
+    fix = next((f for pattern, f in _FIXES if re.search(pattern, raw_message, re.I)),
                "Try again; if it repeats, run Health check and share its report.")
+    message = _redact_paths(raw_message)
     return {"error": message, "what_happened": message, "what_to_do": fix,
             "what_was_saved": saved}
 
@@ -219,7 +235,14 @@ class ArchiveStore:
     def set_archived(self, project_id, archived):
         ids = self._load()
         (ids.add if archived else ids.discard)(project_id)
-        self.path.write_text(json.dumps(sorted(ids)), encoding="utf8")
+        data = json.dumps(sorted(ids))
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as fh:
+                fh.write(data)
+            os.replace(tmp, self.path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         return sorted(ids)
 
     def archived_ids(self):
@@ -262,12 +285,31 @@ def duplicate_project(root, engine, project_id):
 
 # --- tool dispatch (round 3 #1) ------------------------------------------
 def _cues(project, clip=None):
-    rows = project.get("segments", []) or []
-    if clip:
-        rows = [r for r in rows if float(r["end"]) > clip["start"]
-                and float(r["start"]) < clip["end"]]
-    return [{"start": float(r["start"]), "end": float(r["end"]),
-             "text": str(r.get("text", ""))} for r in rows]
+    """Cues for tools; clip-scoped cues are clamped and rebased to 0 so
+    sidecars (SRT/VTT/ASS) align with the exported clip file, not the
+    source timeline."""
+    rows = (project or {}).get("segments", []) or []
+    out = []
+    for r in rows:
+        start, end = float(r["start"]), float(r["end"])
+        words = r.get("words") or []
+        if clip:
+            if end <= clip["start"] or start >= clip["end"]:
+                continue
+            start = max(start, float(clip["start"])) - float(clip["start"])
+            end = min(end, float(clip["end"])) - float(clip["start"])
+            words = [{"word": w.get("word", w.get("text", "")),
+                      "start": max(0.0, float(w["start"]) - float(clip["start"])),
+                      "end": max(0.0, min(float(w["end"]), float(clip["end"])) - float(clip["start"]))}
+                     for w in words
+                     if float(w["end"]) > clip["start"]
+                     and float(w["start"]) < clip["end"]]
+        cue = {"start": round(start, 3), "end": round(end, 3),
+               "text": str(r.get("text", ""))}
+        if words:
+            cue["words"] = words
+        out.append(cue)
+    return out
 
 
 def _words(project, clip=None):
@@ -377,7 +419,10 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         summary = f"{len(items)} B-roll / punch-in suggestions."
     elif tool == "bilingual":
         cues = _cues(project, clip)
+        wrapped = bilingual.wrap_cues(cues)
         result = {"rtl": bilingual.check_rtl(cues),
+                  "wrapped_cues": wrapped["cues"],
+                  "wrapped_rtl_check": wrapped["rtl_check"],
                   "arabic_cues": sum(1 for c in cues if bilingual.is_arabic(c["text"])),
                   "checked": len(cues)}
         summary = f"{result['checked']} cues, {result['arabic_cues']} Arabic; RTL check done."
@@ -472,14 +517,7 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         summary = (f"9:16 crop proposal {crop['width']}×{crop['height']} at "
                    f"x={crop['x']}, y={crop['y']}; {len(scenes.get('cuts', []))} scene transition(s).")
     elif tool == "caption-ass":
-        cues = _cues(project, clip)
-        raw_rows = (project or {}).get("segments", []) or []
-        for cue in cues:
-            source_row = next((row for row in raw_rows
-                               if float(row["start"]) == cue["start"]
-                               and float(row["end"]) == cue["end"]), None)
-            if source_row and source_row.get("words"):
-                cue["words"] = source_row["words"]
+        cues = _cues(project, clip)  # words already rebased with cues
         style = options.get("caption_style", "bold_punch")
         if style not in caption_styles.STYLES:
             raise ValueError(f"Choose one of {sorted(caption_styles.STYLES)}")
@@ -903,6 +941,74 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
         result = {"config": config, "logging": "enabled",
                   "log_file": "clipops.log", "secrets_exposed": False}
         summary = "Local configuration loaded and structured logging enabled; secret environment values are not shown."
+    elif tool == "instruction-plan":
+        # No silent default plan: empty instruction asks the user instead.
+        result = instruction_mod.parse_instruction(options.get("instruction"))
+        summary = (f"{len(result['operations'])} planned operation(s) — "
+                   "review before anything runs.")
+    elif tool in ("social-pack", "meta-pack", "loop-plan"):
+        title = options.get("title") or (clip or {}).get("title") or \
+            (project or {}).get("name", "Clip")
+        text = " ".join(c["text"] for c in _cues(project, clip))
+        duration = float(clip["end"] - clip["start"]) if clip else None
+        topic = str(options.get("topic", ""))[:200]
+        locale = str(options.get("locale", ""))[:80]
+        if tool == "social-pack":
+            result = social_mod.build_social_pack(
+                title=title, transcript=text, topic=topic, locale=locale,
+                duration_s=duration)
+            metrics_csv = options.get("metrics_csv") or ""
+            if metrics_csv:
+                if not isinstance(metrics_csv, str) or len(metrics_csv) > 200_000:
+                    raise ValueError("Metrics CSV must be text under 200 KB")
+                rows, errors = social_mod.parse_metrics_csv(metrics_csv)
+                result["learning_loop"] = social_mod.analyze_metrics(rows)
+                result["learning_loop"]["parse_errors"] = errors
+            summary = ("Social pack for 4 platforms (EN + Arabic copy, "
+                       "safe-zone validation). Nothing was posted.")
+        elif tool == "meta-pack":
+            result = social_mod.build_meta_pack(
+                title=title, transcript=text, topic=topic, locale=locale,
+                duration_s=duration)
+            summary = ("Meta pack: IG/FB variants, cross-post checklist, "
+                       "dry-run manifest (approval gate closed). "
+                       "Nothing was published.")
+        else:
+            cues = _cues(project, clip)
+            if not cues:
+                raise ValueError("Loop plan needs transcript cues for the clip")
+            score = social_mod.loop_score(cues, duration_s=duration)
+            try:
+                point = social_mod.find_loop_point(cues)
+            except ValueError:
+                point = None
+            crossfade = float(options.get("crossfade_s", 0.5))
+            command = None
+            if duration and duration >= 3:
+                command = social_mod.loop_render_command(
+                    "SOURCE", "loop-output.mp4", duration_s=duration,
+                    crossfade_s=crossfade)
+            result = {"score": score, "loop_point": point,
+                      "crossfade_s": crossfade,
+                      "render_command_plan": command, "rendered": False,
+                      "note": "Plan only by default; set render_loop with a "
+                              "rendered clip to write a loop file locally."}
+            if options.get("render_loop"):
+                if not media_path or not duration:
+                    raise ValueError("Loop render needs a rendered clip file")
+                directory = _tool_dir(root, project)
+                out = directory / "loop-output.mp4"
+                report = social_mod.render_loop(
+                    media_path, out, duration_s=duration,
+                    crossfade_s=crossfade)
+                result["rendered"] = True
+                result["render"] = {k: v for k, v in report.items()
+                                    if k != "output"}
+                result["artifact"] = _artifact(directory, out.name,
+                                               "Download loop render")
+            summary = (f"Loop score {score['loop_score']} (heuristic). "
+                       + ("Loop file rendered locally."
+                          if result["rendered"] else "Plan only."))
     return {"tool": tool, "summary": summary, "result": result,
             "seconds": round(time.perf_counter() - started, 4)}
 

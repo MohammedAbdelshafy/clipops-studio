@@ -6,6 +6,8 @@ original, never the proxy (no silent quality loss).
 """
 from __future__ import annotations
 
+from clipops_media_guard import MEDIA_INPUT_OPTIONS
+
 import json
 import logging
 from pathlib import Path
@@ -19,7 +21,7 @@ PROXY_HEIGHT = 540
 
 def proxy_command(src, dest, *, height=PROXY_HEIGHT):
     """Speed-first proxy encode: veryfast, CRF 28, AAC 96k. Labelled draft."""
-    return ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src),
+    return ["ffmpeg", "-v", "error", "-nostdin", "-y", *MEDIA_INPUT_OPTIONS, "-i", str(src),
             "-vf", f"scale=-2:{height}", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "28",
             "-c:a", "aac", "-b:a", "96k", str(dest)]

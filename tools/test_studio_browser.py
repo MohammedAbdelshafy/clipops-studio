@@ -48,7 +48,7 @@ def seek_preview(page, seconds):
 def wait_for_upload_and_project(page, ctx, url, upload_id, source, chunk_bytes, headers, chunk_seconds):
     """Wait on observable upload progress, then on the real project page.
 
-    The forced 256 KiB test chunk makes a ~44 MiB fixture ~175 round-trips.
+    The forced 256 KiB test chunk creates many loopback round-trips.
     A flat timeout ignores both that workload and a stalled transfer, so the
     budget is derived from the measured first-chunk cost and the actual chunk
     count, and progress is checked against the server's tus offset. Both the
@@ -84,6 +84,24 @@ def wait_for_upload_and_project(page, ctx, url, upload_id, source, chunk_bytes, 
                 last_progress = time.monotonic()
         if upload_finished:
             last_progress = time.monotonic()
+            try:
+                project_reply = ctx.request.get(
+                    url + '/api/projects/' + upload_id, headers=headers, timeout=2500)
+                if project_reply.status == 200:
+                    project = project_reply.json()
+                    if project.get('status') == 'failed':
+                        raise AssertionError(
+                            f'Upload completed but project processing failed: {project.get("error")!r}')
+                    if (not project.get('busy') and project.get('stage') == 'review'
+                            and not project.get('candidates')):
+                        raise AssertionError(
+                            'Upload completed and the project was ranked, but the fixture produced no '
+                            'candidates. The browser fixture must contain at least 12 seconds of '
+                            'continuous timed dialogue before candidate-dependent UI checks.')
+            except AssertionError:
+                raise
+            except Exception:
+                pass
         if page.get_by_role('heading', name='The editing room', exact=True).is_visible() and \
                 page.locator('[data-clip]').count() > 0:
             expect(page.get_by_role('heading', name='The editing room', exact=True)).to_be_visible(timeout=5000)
@@ -148,6 +166,35 @@ def main():
     parser.add_argument('--upload-only', action='store_true', help='Stop after upload and project validation')
     args = parser.parse_args()
     args.screenshots.mkdir(parents=True, exist_ok=True)
+    source = args.fixtures / 'studio.mp4'
+    transcript_path = args.fixtures / 'studio.json'
+    transcript_payload = json.loads(transcript_path.read_text(encoding='utf-8-sig'))
+    fixture_rows = transcript_payload.get('segments') if isinstance(transcript_payload, dict) else transcript_payload
+    if not isinstance(fixture_rows, list) or not fixture_rows:
+        raise SystemExit('Browser fixture requires a non-empty timed transcript.')
+    try:
+        fixture_start = min(float(row['start']) for row in fixture_rows)
+        fixture_end = max(float(row['end']) for row in fixture_rows)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit('Browser fixture transcript contains invalid cue timestamps.') from exc
+    if fixture_end - fixture_start < 12:
+        raise SystemExit(
+            f'Browser fixture transcript spans only {fixture_end - fixture_start:.2f}s; '
+            'candidate ranking requires at least 12s of continuous source dialogue.')
+    from pilot_intelligence import rank_candidates
+    if not rank_candidates(fixture_rows, limit=24, audience='general'):
+        raise SystemExit(
+            'Browser fixture transcript does not produce a ranked clip candidate; '
+            'check continuous speech, source gaps and candidate duration.')
+    if not any('biography' in str(row.get('text', '')).lower() for row in fixture_rows):
+        raise SystemExit('Browser fixture must include the "biography" source cue used by the search smoke test.')
+    edit_gaps = [(a['end'], b['start']) for a, b in zip(fixture_rows, fixture_rows[1:])
+                 if float(a['end']) >= .33 and float(b['start']) <= 8.0
+                 and float(b['start']) - float(a['end']) >= .30]
+    if not edit_gaps:
+        raise SystemExit('Browser fixture must include a measured >=0.30s source pause between 0.33s and 8.0s.')
+    if not source.is_file():
+        raise SystemExit(f'Browser fixture video is missing: {source}')
     with tempfile.TemporaryDirectory(prefix='clipops-desk-test-') as tmp, DeskServer(0, Path(tmp), pilot) as server, sync_playwright() as playwright:
         server.upload_store.chunk = 256 * 1024
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -195,12 +242,11 @@ def main():
             form.locator('[name="count"]').fill('0')
             form.locator('[name="rights"]').check()
             # Simulate a prior browser session with a successfully committed first chunk.
-            source = args.fixtures/'studio.mp4'
             upload_id = 'e' * 32
             session = ctx.request.get(url + '/api/session').json()
             headers = {'Origin':url,'X-ClipOps-CSRF':session['csrf'],'Tus-Resumable':'1.0.0'}
             metadata = {'filename':source.name,'name':'The editing room','rights':True,'render_count':0,
-                        'transcript':json.loads((args.fixtures/'studio.json').read_text())}
+                        'transcript':transcript_payload}
             created = ctx.request.post(url + '/api/uploads', headers=headers,
                                        data={'id':upload_id,'size':source.stat().st_size,'metadata':metadata})
             assert created.status == 201, created.text()
@@ -291,7 +337,7 @@ def main():
             # Synthetic captions have cue timings, not per-word timings. A cut
             # inside speech is correctly forbidden, so select a measured silence
             # between two source cues rather than defeating the speech guard.
-            source_cues = metadata['transcript']['segments']
+            source_cues = fixture_rows
             gaps = [(a['end'], b['start']) for a, b in zip(source_cues, source_cues[1:])
                     if a['end'] >= .33 and b['start'] <= 8.0
                     and b['start'] - a['end'] >= .30]
