@@ -186,5 +186,33 @@ class AuditSecurityAndReliabilityTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
+class Purple3DUISourceContractTests(unittest.TestCase):
+    def test_index_has_cosmos_canvas_and_command_palette_without_inline_styles(self):
+        html = (Path(__file__).parent / "studio" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<canvas id="cosmos-stage"', html)
+        self.assertIn('data-action="palette"', html)
+        self.assertNotIn('style="', html)
+        self.assertNotIn("<style", html)
+
+    def test_css_defines_purple_cosmic_tokens_and_motion_safeguards(self):
+        css = (Path(__file__).parent / "studio" / "studio.css").read_text(encoding="utf-8")
+        self.assertIn("--bg-deep:", css)
+        self.assertIn("--purple:", css)
+        self.assertIn(".cosmos-stage", css)
+        self.assertIn(".timeline-playhead", css)
+        self.assertIn("prefers-reduced-motion", css)
+
+    def test_app_js_fixes_caption_newlines_adds_platforms_and_avoids_inline_styles(self):
+        js = (Path(__file__).parent / "studio" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn(r".join('\\n\\n')", js)
+        self.assertIn(r".join('\n\n')", js)
+        for platform in ("linkedin", "x", "bluesky"):
+            self.assertIn(f"{platform}:{{label:", js)
+        self.assertIn("initCosmos3D", js)
+        self.assertIn("openCommandPalette", js)
+        self.assertNotIn("state.captionUndo", js)
+        self.assertNotIn('style="', js)
+
+
 if __name__ == "__main__":
     unittest.main()

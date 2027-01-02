@@ -8,11 +8,14 @@ const reviews = {pending:'Pending review', approved:'Approved', rejected:'Reject
 const statuses = {queued:'Queued', processing:'Processing', review:'In review', failed:'Needs attention'};
 const names = {projects:'Project library', desk:'Review desk', exports:'Export center', publish:'Publishing desk'};
 const publishPlatforms = {
-  tiktok:{label:'TikTok',url:'https://www.tiktok.com/upload?lang=en'},
-  instagram:{label:'Instagram',url:'https://www.instagram.com/'},
-  facebook:{label:'Facebook',url:'https://business.facebook.com/latest/composer'},
-  youtube:{label:'YouTube',url:'https://studio.youtube.com/'},
-  threads:{label:'Threads',url:'https://www.threads.net/'}
+  tiktok:{label:'TikTok',url:'https://www.tiktok.com/upload?lang=en',maxChars:2200},
+  instagram:{label:'Instagram',url:'https://www.instagram.com/',maxChars:2200},
+  facebook:{label:'Facebook',url:'https://business.facebook.com/latest/composer',maxChars:2200},
+  youtube:{label:'YouTube',url:'https://studio.youtube.com/',maxChars:100},
+  threads:{label:'Threads',url:'https://www.threads.net/',maxChars:500},
+  linkedin:{label:'LinkedIn',url:'https://www.linkedin.com/feed/',maxChars:3000},
+  x:{label:'X',url:'https://x.com/compose/post',maxChars:280},
+  bluesky:{label:'Bluesky',url:'https://bsky.app/',maxChars:300}
 };
 function readStoredArray(key) {
   try {
@@ -52,7 +55,7 @@ const ambientPreference = (() => {
   try { return localStorage.getItem('clipops-ambient-video') !== 'off'; }
   catch { return true; }
 })();
-const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, captionUndo:[], editHistory:null, captionStyle:'bold', showArchived:false, destinations:readStoredArray('clipops-publish-destinations'), publishMarks:readStoredObject('clipops-publish-marks','mark'), publishCaptions:readStoredObject('clipops-publish-captions','caption')};
+const state = {csrf:'', model:false, projects:[], project:null, clipId:null, view:'projects', tab:'details', filter:'all', query:'', page:0, busy:false, version:0, ambient:ambientPreference, creative:null, proposal:null, moments:null, momentQuery:'', visual:null, cutDraft:null, toolResult:null, toolBusy:'', toolStartedAt:0, toolTimings:{}, toolTimer:null, toolCategory:'all', toolQuery:'', editHistory:null, captionStyle:'bold', showArchived:false, destinations:readStoredArray('clipops-publish-destinations'), publishMarks:readStoredObject('clipops-publish-marks','mark'), publishCaptions:readStoredObject('clipops-publish-captions','caption')};
 let noticeTimer;
 
 function clock(seconds) {
@@ -74,7 +77,12 @@ function notice(message, error=false) {
 }
 async function api(url, body) {
   const response = await fetch(url, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json', 'X-ClipOps-CSRF':state.csrf}, body:JSON.stringify(body)});
-  const data = await response.json();
+  const raw = await response.text();
+  let data = {};
+  if (raw) {
+    try { data = JSON.parse(raw); }
+    catch { data = {error:`Request failed (${response.status})`}; }
+  }
   if (!response.ok) {
     const parts = [data.what_happened || data.error || `Request failed (${response.status})`];
     if (data.what_to_do) parts.push('What to do: ' + data.what_to_do);
@@ -140,7 +148,7 @@ function setNav() {
 }
 function setClip(project, newId) {
   if (state.project?.id !== project.id) {
-    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null; state.editHistory = null; state.captionUndo = []; state.toolResult = null;
+    state.tab = 'details'; state.query = ''; state.page = 0; state.filter = 'all'; state.creative = null; state.proposal = null; state.moments = null; state.momentQuery = ''; state.visual = null; state.cutDraft = null; state.editHistory = null; state.toolResult = null; state.toolCategory = 'all'; state.toolQuery = '';
   }
   state.project = project;
   const preferred = newId || state.clipId;
@@ -286,9 +294,9 @@ function timeline() {
   const removals = (c.remove_ranges || []).map(([a,b]) => timelineRect(c,a,b,'timeline-cut',`Removed ${a}–${b} seconds`)).join('');
   const captions = cues.slice(0,400).map(s => timelineRect(c,s.start,s.end,'timeline-caption',`${s.start}–${s.end}: ${s.text}`)).join('');
   const zooms = (c.punch_ins || []).map(z => timelineRect(c,z.start,z.end,'timeline-zoom',`${z.scale}× zoom, ${z.start}–${z.end} seconds`)).join('');
-  const lane = (name, contents) => `<div class="timeline-row"><span>${name}</span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="24" rx="3" class="timeline-base"/>${contents}</svg></div>`;
+  const lane = (name, contents) => `<div class="timeline-row"><span>${name}</span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="24" rx="3" class="timeline-base"/>${contents}<rect class="timeline-playhead" x="0" y="0" width="4" height="24" rx="1"/></svg></div>`;
   return `<div class="timeline-head"><div><h2>Selection timeline</h2><p class="hint">Source seconds · ${Number(c.start).toFixed(3)}–${Number(c.end).toFixed(3)}</p></div><div class="actions">${button('timing-undo','Undo last edit','',p.busy || !h.undo_count)}${button('timing-redo','Redo edit','',p.busy || !h.redo_count)}</div></div>
-    <div class="timeline-tracks" role="img" aria-label="Video and audio selection with ${c.remove_ranges?.length || 0} removed intervals, ${cues.length} caption cues and ${c.punch_ins?.length || 0} punch-in${c.punch_ins?.length === 1 ? '' : 's'}">
+    <div class="timeline-tracks ${rendered ? '' : 'can-seek'}" role="img" aria-label="Video and audio selection with ${c.remove_ranges?.length || 0} removed intervals, ${cues.length} caption cues and ${c.punch_ins?.length || 0} punch-in${c.punch_ins?.length === 1 ? '' : 's'}">
       ${lane('Video + audio',`<rect x="0" y="2" width="1000" height="20" class="timeline-media"/>${removals}`)}
       ${lane('Captions',captions)}${lane('Punch-ins',zooms)}
     </div>
@@ -315,6 +323,11 @@ function syncTimelinePosition() {
   if (!Number.isFinite(sourceTime)) return;
   slider.value = sourceTime;
   position.textContent = sourceTime.toFixed(3) + ' s';
+  const span = Math.max(0.001, Number(c.end) - Number(c.start));
+  const pct = Math.max(0, Math.min(1000, 1000 * (sourceTime - Number(c.start)) / span)).toFixed(2);
+  for (const head of document.querySelectorAll('.timeline-playhead')) {
+    head.setAttribute('x', pct);
+  }
 }
 function details() {
   const c = current();
@@ -509,24 +522,191 @@ function syncDepth() {
       ? '3D depth is disabled for touch, compact screens, data saving, or reduced-motion preferences.'
       : 'Decorative depth only. Original footage, timing and exports are unchanged.';
   }
+  if (window.__clipopsCosmos) {
+    if (active) window.__clipopsCosmos.start();
+    else window.__clipopsCosmos.stop();
+  }
 }
+function initCosmos3D() {
+  const canvas = document.getElementById('cosmos-stage');
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const particles = Array.from({length:86}, (_, i) => ({
+    x:(Math.sin(i * 12.9898) * 43758.5453 % 1) * 2 - 1,
+    y:(Math.sin(i * 78.233) * 19341.1234 % 1) * 2 - 1,
+    z:(i + 1) / 86,
+    hue:[268,284,296,252,276][i % 5],
+    size:1.1 + (i % 4) * 0.55
+  }));
+  const orbs = [
+    {x:0.22,y:0.25,r:0.38,hue:270,phase:0.3,speed:0.00028},
+    {x:0.78,y:0.22,r:0.34,hue:295,phase:2.1,speed:0.00022},
+    {x:0.52,y:0.78,r:0.42,hue:258,phase:4.2,speed:0.00019}
+  ];
+  const pulses = [];
+  const state3d = {running:false, frames:0, pulses:0, raf:0, pointerX:0, pointerY:0, camX:0, camY:0, last:0};
+  let width = 1, height = 1, dpr = 1;
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    width = Math.max(1, window.innerWidth);
+    height = Math.max(1, window.innerHeight);
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function drawFrame(now) {
+    if (!state3d.running) return;
+    const dt = state3d.last ? Math.min(0.06, (now - state3d.last) / 1000) : 0.016;
+    state3d.last = now;
+    state3d.frames += 1;
+    state3d.camX += (state3d.pointerX - state3d.camX) * 0.06;
+    state3d.camY += (state3d.pointerY - state3d.camY) * 0.06;
+    const video = document.getElementById('video');
+    const playingBoost = video && !video.paused ? 1.8 : 1.0;
+
+    ctx.clearRect(0, 0, width, height);
+    for (const orb of orbs) {
+      const ox = (orb.x + Math.sin(now * orb.speed + orb.phase) * 0.08 - state3d.camX * 0.03) * width;
+      const oy = (orb.y + Math.cos(now * orb.speed * 0.8 + orb.phase) * 0.06 - state3d.camY * 0.03) * height;
+      const rad = Math.min(width, height) * orb.r;
+      const grad = ctx.createRadialGradient(ox, oy, 0, ox, oy, rad);
+      grad.addColorStop(0, `hsla(${orb.hue},90%,66%,0.26)`);
+      grad.addColorStop(0.55, `hsla(${orb.hue},82%,48%,0.10)`);
+      grad.addColorStop(1, 'hsla(270,80%,20%,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(ox, oy, rad, 0, Math.PI * 2); ctx.fill();
+    }
+    const horizon = height * 0.62 - state3d.camY * 18;
+    const vanishX = width * 0.5 - state3d.camX * 42;
+    ctx.strokeStyle = 'rgba(192,132,252,0.28)';
+    ctx.lineWidth = 1.1;
+    const scroll = ((now * 0.00018 * playingBoost) % 1);
+    for (let i = 1; i <= 10; i++) {
+      const depth = (i - 1 + scroll) / 10;
+      const y = horizon + Math.pow(depth, 2.2) * (height - horizon + 40);
+      ctx.globalAlpha = 0.22 + depth * 0.24;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+    }
+    for (let i = -7; i <= 7; i++) {
+      ctx.globalAlpha = 0.24;
+      ctx.beginPath();
+      ctx.moveTo(vanishX + i * 28, horizon);
+      ctx.lineTo(vanishX + i * 210, height + 20);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    const projected = [];
+    const mx = (state3d.pointerX * 0.5 + 0.5) * width;
+    const my = (state3d.pointerY * 0.5 + 0.5) * height;
+    for (const p of particles) {
+      p.z -= dt * 0.055 * playingBoost;
+      if (p.z <= 0.04) p.z = 1.0;
+      const inv = 1 / (p.z * 1.15 + 0.15);
+      const sx = width * 0.5 + (p.x - state3d.camX * 0.22) * width * 0.52 * inv;
+      const sy = height * 0.5 + (p.y - state3d.camY * 0.18) * height * 0.5 * inv;
+      if (sx < -60 || sx > width + 60 || sy < -60 || sy > height + 60) continue;
+      const alpha = Math.max(0.18, Math.min(0.95, (1 - p.z) * 1.05));
+      const r = Math.min(5.2, p.size * inv * 0.88);
+      projected.push({sx, sy, alpha, hue:p.hue, r});
+    }
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < projected.length; i++) {
+      const a = projected[i];
+      const nearMouse = Math.hypot(a.sx - mx, a.sy - my) < 260;
+      if (nearMouse) {
+        ctx.strokeStyle = `rgba(232,121,249,${(a.alpha * 0.42).toFixed(3)})`;
+        ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(mx, my); ctx.stroke();
+      }
+      for (let j = i + 1; j < projected.length; j++) {
+        const b = projected[j];
+        const dist = Math.hypot(a.sx - b.sx, a.sy - b.sy);
+        if (dist < 132) {
+          ctx.strokeStyle = `rgba(192,132,252,${((1 - dist / 132) * 0.30 * Math.min(a.alpha, b.alpha)).toFixed(3)})`;
+          ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = `hsla(${a.hue},95%,86%,${a.alpha.toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(a.sx, a.sy, a.r, 0, Math.PI * 2); ctx.fill();
+    }
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const ring = pulses[i];
+      ring.age += dt;
+      if (ring.age > 0.95) { pulses.splice(i, 1); continue; }
+      const prog = ring.age / 0.95;
+      const rad = 18 + prog * 260;
+      ctx.strokeStyle = `rgba(216,180,254,${((1 - prog) * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2.2 * (1 - prog * 0.6);
+      ctx.beginPath(); ctx.arc(ring.x, ring.y, rad, 0, Math.PI * 2); ctx.stroke();
+    }
+    state3d.raf = requestAnimationFrame(drawFrame);
+  }
+  resize();
+  window.addEventListener('resize', resize, {passive:true});
+  document.addEventListener('pointermove', event => {
+    state3d.pointerX = Math.max(-1, Math.min(1, (event.clientX / width) * 2 - 1));
+    state3d.pointerY = Math.max(-1, Math.min(1, (event.clientY / height) * 2 - 1));
+  }, {passive:true});
+  document.addEventListener('pointerdown', event => {
+    if (!state3d.running) return;
+    state3d.pulses += 1;
+    pulses.push({x:event.clientX, y:event.clientY, age:0});
+    if (pulses.length > 6) pulses.shift();
+  }, {passive:true});
+  window.__clipopsCosmos = {
+    get running() { return state3d.running; },
+    get frames() { return state3d.frames; },
+    get pulses() { return state3d.pulses; },
+    pulse(x, y) { state3d.pulses += 1; pulses.push({x, y, age:0}); },
+    start() {
+      if (state3d.running) return;
+      state3d.running = true; state3d.last = 0;
+      state3d.raf = requestAnimationFrame(drawFrame);
+    },
+    stop() {
+      state3d.running = false;
+      if (state3d.raf) cancelAnimationFrame(state3d.raf);
+      state3d.raf = 0;
+    }
+  };
+}
+initCosmos3D();
 let depthFrame = null, pendingDepth = null;
 document.addEventListener('pointermove', event => {
   if (!document.documentElement.classList.contains('depth-on') || !(event.target instanceof Element)) return;
   const hero = event.target.closest('.library-hero');
-  if (!hero) return;
-  pendingDepth = {hero, x:event.clientX, y:event.clientY};
+  const card = event.target.closest('.tool-button, .candidate, .publish-target');
+  if (!hero && !card) return;
+  pendingDepth = {hero, card, x:event.clientX, y:event.clientY};
   if (depthFrame !== null) return;
   depthFrame = requestAnimationFrame(() => {
     depthFrame = null;
     const point = pendingDepth;
-    if (!point || !point.hero.isConnected) return;
-    const bounds = point.hero.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const x = Math.max(-1, Math.min(1, 2 * (point.x - bounds.left) / bounds.width - 1));
-    const y = Math.max(-1, Math.min(1, 2 * (point.y - bounds.top) / bounds.height - 1));
-    point.hero.style.setProperty('--depth-ry', (x * 7).toFixed(2) + 'deg');
-    point.hero.style.setProperty('--depth-rx', (-y * 4).toFixed(2) + 'deg');
+    if (!point) return;
+    if (point.hero && point.hero.isConnected) {
+      const bounds = point.hero.getBoundingClientRect();
+      if (bounds.width && bounds.height) {
+        const x = Math.max(-1, Math.min(1, 2 * (point.x - bounds.left) / bounds.width - 1));
+        const y = Math.max(-1, Math.min(1, 2 * (point.y - bounds.top) / bounds.height - 1));
+        point.hero.style.setProperty('--depth-ry', (x * 8).toFixed(2) + 'deg');
+        point.hero.style.setProperty('--depth-rx', (-y * 5).toFixed(2) + 'deg');
+      }
+    }
+    if (point.card && point.card.isConnected) {
+      const rect = point.card.getBoundingClientRect();
+      if (rect.width && rect.height) {
+        const rx = point.x - rect.left;
+        const ry = point.y - rect.top;
+        point.card.style.setProperty('--spot-x', rx.toFixed(1) + 'px');
+        point.card.style.setProperty('--spot-y', ry.toFixed(1) + 'px');
+        if (point.card.classList.contains('tool-button')) {
+          const nx = Math.max(-1, Math.min(1, (rx / rect.width) * 2 - 1));
+          const ny = Math.max(-1, Math.min(1, (ry / rect.height) * 2 - 1));
+          point.card.style.setProperty('--tilt-ry', (nx * 6).toFixed(2) + 'deg');
+          point.card.style.setProperty('--tilt-rx', (-ny * 6).toFixed(2) + 'deg');
+        }
+      }
+    }
   });
 }, {passive:true});
 document.addEventListener('pointerout', event => {
@@ -538,6 +718,13 @@ document.addEventListener('pointerout', event => {
     depthFrame = null;
     hero.style.removeProperty('--depth-rx');
     hero.style.removeProperty('--depth-ry');
+  }
+  const card = event.target.closest('.tool-button, .candidate, .publish-target');
+  if (card && (!event.relatedTarget || !card.contains(event.relatedTarget))) {
+    card.style.removeProperty('--spot-x');
+    card.style.removeProperty('--spot-y');
+    card.style.removeProperty('--tilt-rx');
+    card.style.removeProperty('--tilt-ry');
   }
 });
 
@@ -589,7 +776,12 @@ function persistPublishing() {
   } catch { notice('Publishing shortcuts could not be saved in this browser.',true); }
 }
 function publishingCaption(clip) {
-  return [clip.title,clip.description,clip.cta].map(value => String(value || '').trim()).filter(Boolean).join('\\n\\n');
+  return [clip.title,clip.description,clip.cta].map(value => String(value || '').trim()).filter(Boolean).join('\n\n');
+}
+function charCountLabel(text, platformKey) {
+  const max = publishPlatforms[platformKey]?.maxChars || 2200;
+  const len = String(text || '').length;
+  return {label:`${len} / ${max} chars`, over:len > max};
 }
 function publishingPage() {
   const p=state.project;
@@ -607,8 +799,9 @@ function publishingPage() {
       const key=clip.id+':'+destination.id;
       const caption=Object.prototype.hasOwnProperty.call(state.publishCaptions,key) ? state.publishCaptions[key] : baseCaption;
       const marked=Boolean(state.publishMarks[key]);
+      const cc=charCountLabel(caption, destination.platform);
       return '<div class="publish-target"><div class="publish-target-head"><div><strong>'+escapeText(platform.label)+'</strong><small>'+escapeText(destination.label)+'</small></div>'+badge(marked?'Marked posted by you':'Not yet marked',marked?'good':'')+'</div>' +
-        '<label class="field">Caption for this account<textarea rows="3" maxlength="2200" data-publish-caption data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">'+escapeText(caption)+'</textarea></label>' +
+        '<label class="field">Caption for this account<textarea rows="3" maxlength="3200" data-publish-caption data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'" data-platform="'+escapeText(destination.platform)+'">'+escapeText(caption)+'</textarea><span class="char-count '+(cc.over?'over':'')+'" data-char-for="'+escapeText(key)+'">'+escapeText(cc.label)+'</span></label>' +
         '<div class="actions"><button type="button" class="button" data-action="copy-caption" data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">Copy caption</button>' +
         '<a class="button primary" href="'+escapeText(platform.url)+'" target="_blank" rel="noopener noreferrer">Open '+escapeText(platform.label)+' upload</a>' +
         '<button type="button" class="button" data-action="toggle-posted" data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">'+(marked?'Undo mark':'Mark posted')+'</button></div></div>';
@@ -616,7 +809,7 @@ function publishingPage() {
     return '<section class="panel publish-clip"><div class="panel-head"><div><h2 dir="auto">'+escapeText(clip.title || 'Approved clip')+'</h2><p class="hint">QC passed · editorial approval recorded</p></div><a class="button dark" href="/media/'+escapeText(p.id)+'/'+escapeText(clip.id)+'/export" download="'+escapeText((clip.title || 'clip').replace(/[^a-z0-9_-]+/gi,'-'))+'.mp4">Download MP4</a></div><div class="publish-clip-body">'+(rows || '<p class="hint">Add publishing destinations above to prepare this clip for multiple accounts.</p>')+'</div></section>';
   }).join('');
   const heading=titleBar('Publishing desk',meta([p.name,approved.length+' approved clips',state.destinations.length+' destinations']));
-  const form='<form id="destination-form" class="publish-add">'+formField('Platform','<select name="platform">'+options({tiktok:'TikTok',instagram:'Instagram',facebook:'Facebook Page',youtube:'YouTube',threads:'Threads'},'tiktok')+'</select>')+
+  const form='<form id="destination-form" class="publish-add">'+formField('Platform','<select name="platform">'+options({tiktok:'TikTok',instagram:'Instagram',facebook:'Facebook Page',youtube:'YouTube',threads:'Threads',linkedin:'LinkedIn',x:'X (Twitter)',bluesky:'Bluesky'},'tiktok')+'</select>')+
     formField('Account name or handle','<input name="label" required maxlength="80" placeholder="@brandhandle or Page name" autocomplete="off">')+
     '<button class="button primary">＋ Add destination</button></form>';
   const safety='<p class="hint publish-note">Manual handoff: ClipOps prepares the video and account-specific caption, then opens the platform. You choose the account in that platform and confirm the post there. “Marked posted” is your own checklist entry, not platform verification. No passwords, cookies, access tokens or automated engagement are handled here.</p>';
@@ -1011,9 +1204,7 @@ async function onSubmit(form, submitter) {
       state.captionStyle = data.caption_style || state.captionStyle;
       const qc = await api(projectUrl('tools/caption-qc'), {clip_id:current()?.id, cues:[segments[index]]});
       if (!qc.result.ok) throw new Error('Caption QC: ' + qc.result.issues.map(i => i.detail).join('; ') + ' — shorten or retime, then save.');
-      state.captionUndo.push(JSON.stringify(state.project.segments));
-      if (state.captionUndo.length > 30) state.captionUndo.shift();
-      return editRequest({segments},'Caption saved. Ctrl+Z undoes caption edits.');
+      return editRequest({segments},'Caption saved. Ctrl+Z undoes saved project edits.');
     }
     case 'caption-review-form': {
       if (!form.elements.namedItem('heard').checked) throw new Error('Listen to and check this caption first.');
@@ -1059,6 +1250,8 @@ document.addEventListener('click', async event => {
   try {
     if (node.dataset.clip && !['copy-caption','toggle-posted'].includes(node.dataset.action)) { if (state.clipId !== node.dataset.clip) state.cutDraft = null; state.clipId = node.dataset.clip; state.sourceView = false; state.creative = null; state.proposal = null; state.visual = null; state.moments = null; draw(); return; }
     if (node.dataset.tab) { state.tab = node.dataset.tab; drawTab(); return; }
+    if (node.dataset.toolCat) { state.toolCategory = node.dataset.toolCat; applyToolFilter(); return; }
+    if (node.dataset.paletteIdx !== undefined) { runPaletteItem(Number(node.dataset.paletteIdx)); return; }
     if (node.dataset.tool) { await runTool(node.dataset.tool); return; }
     if (node.dataset.projectAction) {
       const id = node.dataset.project;
@@ -1099,6 +1292,14 @@ document.addEventListener('click', async event => {
       video.play().catch(notifyError); return;
     }
     switch (node.dataset.action) {
+      case 'palette': openCommandPalette(); break;
+      case 'copy-tool-json': {
+        const pre = document.querySelector('.tool-json');
+        if (!pre) throw new Error('No tool output to copy.');
+        try { await navigator.clipboard.writeText(pre.textContent || ''); notice('Tool result JSON copied.'); }
+        catch { notice('Select the JSON output and copy it manually.'); }
+        break;
+      }
       case 'depth':
         if (!depthAllowed()) break;
         depthEnabled = !depthEnabled;
@@ -1225,11 +1426,35 @@ document.addEventListener('click', async event => {
   } catch(error) { notifyError(error); }
 });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && $('#video')) $('#video').controls = false; });
+document.addEventListener('click', event => {
+  const svg = event.target.closest?.('.timeline-tracks.can-seek svg');
+  if (!svg) return;
+  const c = current(), video = $('#video');
+  if (!c || !video || (c.rendered && !state.sourceView)) return;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  const target = Number(c.start) + ratio * (Number(c.end) - Number(c.start));
+  if (!Number.isFinite(target)) return;
+  video.currentTime = target;
+  const slider = $('#timeline-scrub'), position = $('#timeline-position');
+  if (slider) slider.value = target;
+  if (position) position.textContent = target.toFixed(3) + ' s';
+  syncTimelinePosition();
+});
 document.addEventListener('input', event => {
   if (event.target.id === 'search') { state.query = event.target.value; state.page = 0; $('#transcript-list').innerHTML = transcriptList(); }
+  if (event.target.id === 'tool-filter') { state.toolQuery = event.target.value; applyToolFilter(); }
+  if (event.target.id === 'palette-input') { renderPaletteItems(event.target.value); }
   if (event.target.matches('[data-publish-caption]')) {
     const key=event.target.dataset.clip+':'+event.target.dataset.destination;
     state.publishCaptions[key]=event.target.value;
+    const badgeNode=document.querySelector('[data-char-for="'+CSS.escape(key)+'"]');
+    if (badgeNode) {
+      const cc=charCountLabel(event.target.value, event.target.dataset.platform);
+      badgeNode.textContent=cc.label;
+      badgeNode.className='char-count '+(cc.over?'over':'');
+    }
     try { localStorage.setItem('clipops-publish-captions',JSON.stringify(state.publishCaptions)); } catch { /* Keep current-page edits usable without browser storage. */ }
   }
   if (event.target.id === 'timeline-scrub') $('#video').currentTime = Number(event.target.value);
@@ -1299,6 +1524,32 @@ const TOOL_BUTTONS = [
   ['meta-pack','Meta pack','IG vs FB, cross-post list, dry-run manifest'],
   ['loop-plan','Loop plan','Loop score + seamless crossfade plan'],
 ];
+const TOOL_CATEGORIES = [
+  ['all','All (38)',null],
+  ['discovery','Discovery & Hooks',['moments','hooks','instruction-plan','astra-review','transcript-edit','tighten']],
+  ['captions','Captions & Arabic',['caption-qc','caption-ass','bilingual','accessibility','brand-check']],
+  ['framing','Framing & Beats',['presets','reframe','broll','thumbnails','storyboard','beat-preview','loop-plan','proxy-generate','watermark-plan']],
+  ['qc','QC & Safety',['health','audio-qc','estimator','templates','queue','delivery-pack','approval-pack','archive-restore','autosave','render-cache','update-check','config-logging']],
+  ['social','Social & AI',['posting','social-pack','meta-pack','social-intel','local-ai','ai-creative']],
+];
+function toolMatches(tool, hint, label) {
+  if (state.toolCategory !== 'all') {
+    const cat = TOOL_CATEGORIES.find(entry => entry[0] === state.toolCategory);
+    if (cat && cat[2] && !cat[2].includes(tool)) return false;
+  }
+  const q = String(state.toolQuery || '').trim().toLocaleLowerCase();
+  if (!q) return true;
+  return (tool + ' ' + label + ' ' + hint).toLocaleLowerCase().includes(q);
+}
+function applyToolFilter() {
+  for (const chip of document.querySelectorAll('.tool-chip[data-tool-cat]')) {
+    chip.setAttribute('aria-pressed', String(chip.dataset.toolCat === state.toolCategory));
+  }
+  for (const btn of document.querySelectorAll('.tool-grid button[data-tool]')) {
+    const info = TOOL_BUTTONS.find(entry => entry[0] === btn.dataset.tool);
+    if (info) btn.hidden = !toolMatches(info[0], info[2], info[1]);
+  }
+}
 function toolArtifacts(result) {
   const data = result?.result || {};
   return [data.artifact, data.proxy_artifact, data.archive,
@@ -1307,8 +1558,10 @@ function toolArtifacts(result) {
 function toolsPanel() {
   const p = state.project, c = current();
   const result = state.toolResult;
+  const chips = TOOL_CATEGORIES.map(([key,title]) =>
+    `<button type="button" class="tool-chip" data-tool-cat="${key}" aria-pressed="${state.toolCategory === key}">${escapeText(title)}</button>`).join('');
   const grid = TOOL_BUTTONS.map(([tool,label,hint]) =>
-    `<button type="button" class="button tool-button" data-tool="${tool}" ${state.toolBusy ? 'disabled' : ''}><strong>${label}</strong><small>${hint}</small>${state.toolBusy === tool ? '<small>Running…</small>' : ''}</button>`).join('');
+    `<button type="button" class="button tool-button" data-tool="${tool}" ${state.toolBusy ? 'disabled' : ''} ${toolMatches(tool,hint,label) ? '' : 'hidden'}><strong>${label}</strong><small>${hint}</small>${state.toolBusy === tool ? '<small>Running…</small>' : ''}</button>`).join('');
   const artifacts = result && p ? toolArtifacts(result).map(item => {
     const path = String(item.url).split('/').map(encodeURIComponent).join('/');
     const href = `/api/projects/${p.id}/tool-files/${path}`;
@@ -1316,10 +1569,11 @@ function toolsPanel() {
     return `<a class="download" href="${href}" ${isPage ? 'target="_blank" rel="noopener noreferrer"' : 'download'}>${escapeText(item.label || item.name)}</a>`;
   }).join('') : '';
   const resultData = result?.result || {};
-  const resultSummary = result ? `<section class="panel tool-result" aria-live="polite"><h3>${escapeText(result.tool)}</h3><p>${escapeText(result.summary)} <small class="hint">(${escapeText(result.seconds)}s measured)</small></p>${artifacts ? `<div class="actions tool-artifacts">${artifacts}</div>` : ''}<pre class="hint tool-json">${escapeText(JSON.stringify(resultData,null,2).slice(0,12000))}</pre></section>` : '<p class="hint">Pick a tool to run its local module and see the result here.</p>';
+  const resultSummary = result ? `<section class="panel tool-result" aria-live="polite"><h3>${escapeText(result.tool)}</h3><p>${escapeText(result.summary)} <small class="hint">(${escapeText(result.seconds)}s measured)</small></p><div class="actions tool-artifacts">${artifacts}<button type="button" class="button" data-action="copy-tool-json">Copy result JSON</button></div><pre class="hint tool-json">${escapeText(JSON.stringify(resultData,null,2).slice(0,12000))}</pre></section>` : '<p class="hint">Pick a tool to run its local module and see the result here.</p>';
   const progress = state.toolBusy ? `<div class="tool-progress" role="status" aria-live="polite" aria-busy="true"><progress></progress><span id="tool-progress-label">Starting ${escapeText(state.toolBusy)}…</span></div>` : '';
-  return `<div class="review-block"><h3>Tools ${c ? '· ' + escapeText(c.title || c.id) : ''}</h3>
+  return `<div class="review-block tools-block"><h3>Tools ${c ? '· ' + escapeText(c.title || c.id) : ''}</h3>
     <p class="hint">Each action runs its real local module against this project${c ? ' and selected clip' : ''}. Proposals do not change edits or publish content. Preview exports are speed-first; final exports remain quality-first.</p>
+    <div class="tool-filter-bar"><input id="tool-filter" class="search" type="search" placeholder="Filter 38 tools (e.g. Arabic, Astra, loop, social…)" aria-label="Filter studio tools" value="${escapeText(state.toolQuery)}"><div class="tool-chips" role="group" aria-label="Tool categories">${chips}</div></div>
     <div class="form-grid">${formField('Preset',`<select id="tool-preset">${options(platforms,p.platform || 'reels')}</select>`)}
     ${formField('Profile',`<select id="tool-profile">${options({final:'Final · quality-first',preview:'Preview · speed-first, do not deliver'},'final')}</select>`)}
     ${formField('ASS caption style',`<select id="tool-caption-style">${options({bold_punch:'Bold punch',karaoke:'Karaoke',minimal:'Minimal',arabic_rtl:'Arabic RTL'},'bold_punch')}</select>`)}
@@ -1383,11 +1637,67 @@ async function runTool(tool) {
     if (state.tab === 'tools') drawTab();
   }
 }
+let paletteItems = [], paletteActive = 0;
+function buildPaletteItems() {
+  const items = [
+    {label:'Go to Project library', meta:'View', run:() => { location.hash = 'projects'; }},
+    {label:'Go to Review desk', meta:'View', run:() => { location.hash = state.project ? `desk/${state.project.id}` : 'desk'; }},
+    {label:'Go to Export center', meta:'View', run:() => { location.hash = state.project ? `exports/${state.project.id}` : 'exports'; }},
+    {label:'Go to Publishing desk', meta:'View', run:() => { location.hash = state.project ? `publish/${state.project.id}` : 'publish'; }},
+    {label:'Import project', meta:'Action', run:() => importDialog()},
+    {label:'Toggle 3D depth motion', meta:'Visual', run:() => { if (depthAllowed()) { depthEnabled = !depthEnabled; try { localStorage.setItem('clipops-depth-motion', depthEnabled ? 'on' : 'off'); } catch {} syncDepth(); } }},
+    {label:'Run health check', meta:'Diagnostic', run:async () => { const r = await api('/api/tools/health', {}); notice(r.summary); }},
+    {label:'Keyboard shortcuts', meta:'Help', run:() => shortcutsDialog()},
+  ];
+  for (const [key, label] of Object.entries(tabNames)) {
+    items.push({label:`Open tab: ${label}`, meta:'Inspector', run:() => {
+      if (!state.project) return;
+      state.view = 'desk'; state.tab = key; draw();
+    }});
+  }
+  for (const c of (state.project?.candidates || []).slice(0, 20)) {
+    items.push({label:`Select clip: ${c.title || c.id}`, meta:`${clock(c.start)}–${clock(c.end)}`, run:() => {
+      state.view = 'desk'; state.clipId = c.id; state.sourceView = false; draw();
+    }});
+  }
+  for (const [tool, label, hint] of TOOL_BUTTONS) {
+    items.push({label:`${label} (${tool})`, meta:'Tool', search:hint, run:() => {
+      if (!state.project) { notice('Open a project first to run project tools.', true); return; }
+      state.view = 'desk'; state.tab = 'tools'; draw();
+      runTool(tool).catch(notifyError);
+    }});
+  }
+  return items;
+}
+function renderPaletteItems(query='') {
+  const list = $('#palette-list');
+  if (!list) return;
+  const q = String(query || '').trim().toLocaleLowerCase();
+  paletteItems = buildPaletteItems().filter(item =>
+    !q || (item.label + ' ' + item.meta + ' ' + (item.search || '')).toLocaleLowerCase().includes(q));
+  paletteActive = 0;
+  list.innerHTML = paletteItems.slice(0, 30).map((item, idx) =>
+    `<li><button type="button" class="palette-item" data-palette-idx="${idx}" aria-selected="${idx === 0}"><span>${escapeText(item.label)}</span><small>${escapeText(item.meta)}</small></button></li>`).join('')
+    || '<li><p class="hint">No matching commands.</p></li>';
+}
+function runPaletteItem(idx) {
+  const item = paletteItems[idx];
+  if (!item) return;
+  closeDialog();
+  Promise.resolve(item.run()).catch(notifyError);
+}
+function openCommandPalette() {
+  openDialog('Command palette', '<input id="palette-input" type="search" placeholder="Jump to view, clip, tab, or any of the 38 tools…" aria-label="Search commands" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Commands"></ul>');
+  renderPaletteItems('');
+  $('#palette-input')?.focus();
+}
 function shortcutsDialog() {
   openDialog('Keyboard shortcuts', `<ul class="rationale">
+    <li><strong>Ctrl+K</strong> — open command palette</li>
     <li><strong>Space</strong> — play / pause preview</li>
     <li><strong>J / K</strong> — previous / next candidate</li>
     <li><strong>1–6</strong> — switch inspector tabs (Details, Captions, Creative, Tools, Settings, Review)</li>
+    <li><strong>← / →</strong> — switch inspector tabs when tab strip is focused</li>
     <li><strong>Ctrl+Z</strong> — undo last saved project edit (shared with agents)</li>
     <li><strong>Ctrl+Y / Ctrl+Shift+Z</strong> — redo the last undone project edit</li>
     <li><strong>?</strong> — this help</li></ul>
@@ -1395,8 +1705,29 @@ function shortcutsDialog() {
 }
 document.addEventListener('keydown', async event => {
   const typing = event.target.matches?.('input, textarea, select, [contenteditable]');
-  if ($('#dialog')?.open) return;  // no shortcuts behind a modal, including undo/redo
   const modifier = event.ctrlKey || event.metaKey;
+  if (modifier && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    openCommandPalette();
+    return;
+  }
+  if ($('#dialog')?.open) {
+    if (event.target.id === 'palette-input' && event.key === 'Escape') {
+      event.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (event.target.id === 'palette-input' && ['ArrowDown','ArrowUp','Enter'].includes(event.key)) {
+      const buttons = [...document.querySelectorAll('.palette-item')];
+      if (!buttons.length) return;
+      event.preventDefault();
+      if (event.key === 'Enter') { runPaletteItem(paletteActive); return; }
+      paletteActive = (paletteActive + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons.forEach((b, i) => b.setAttribute('aria-selected', String(i === paletteActive)));
+      buttons[paletteActive].scrollIntoView({block:'nearest'});
+    }
+    return;  // no shortcuts behind a modal, including undo/redo
+  }
   if (modifier && !typing && event.key.toLowerCase() === 'z') {
     event.preventDefault();
     try {
@@ -1411,6 +1742,15 @@ document.addEventListener('keydown', async event => {
     return;
   }
   if (typing || modifier || event.altKey) return;
+  if (event.target.matches?.('.tabs button[data-tab]') && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    const keys = Object.keys(tabNames);
+    const idx = keys.indexOf(event.target.dataset.tab);
+    const next = keys[(idx + (event.key === 'ArrowRight' ? 1 : -1) + keys.length) % keys.length];
+    event.preventDefault();
+    state.tab = next; drawTab();
+    document.querySelector(`.tabs button[data-tab="${next}"]`)?.focus();
+    return;
+  }
   if (event.target.matches?.('button, a, select') && (event.key === ' ' || /^[1-6]$/.test(event.key))) return;
   try {
     if (event.key === '?') shortcutsDialog();
