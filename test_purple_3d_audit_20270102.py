@@ -1,0 +1,190 @@
+"""Regression tests for the 2027-01-02 ClipOps audit and Purple 3D upgrade."""
+from http.client import HTTPConnection
+from http.cookies import SimpleCookie
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+import clipops_archive
+import clipops_health
+import clipops_social
+import clipops_studio_tools as studio_tools
+from studio import DeskServer
+
+
+class AuditSecurityAndReliabilityTests(unittest.TestCase):
+    def test_friendly_error_scrubs_windows_and_unc_paths(self):
+        err = RuntimeError(
+            r"Failed reading C:\Users\abdel\ClipOps\Workspace\secret.mp4 "
+            r"and \\nas-server\media\raw_take.mov"
+        )
+        payload = studio_tools.friendly_error(err)
+        self.assertNotIn(r"C:\Users", payload["what_happened"])
+        self.assertNotIn(r"\\nas-server", payload["what_happened"])
+        self.assertIn("[local file]", payload["what_happened"])
+
+    def test_health_and_error_fixes_include_windows_guidance(self):
+        ffmpeg_payload = studio_tools.friendly_error(RuntimeError("ffmpeg missing"))
+        self.assertIn("Windows", ffmpeg_payload["what_to_do"])
+        with patch("clipops_health.shutil.which", return_value=None):
+            report = clipops_health.health_check(port=0)
+        ffmpeg_check = next(c for c in report["checks"] if c["name"] == "ffmpeg")
+        self.assertIn("Windows", ffmpeg_check["fix"])
+        py_check = next(c for c in report["checks"] if c["name"] == "python")
+        self.assertIn("Windows", py_check["fix"])
+
+    def test_restore_archive_blocks_oversized_and_count_bomb_before_extract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # 1) Too many files in archive
+            many_zip = base / "many.zip"
+            max_files = getattr(clipops_archive, "MAX_ARCHIVE_FILES", 500)
+            with zipfile.ZipFile(many_zip, "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"name": "bomb", "files": {}}))
+                for i in range(max_files + 1):
+                    zf.writestr(f"f{i}.txt", b"x")
+            with self.assertRaises(ValueError):
+                clipops_archive.restore_archive(many_zip, base / "out_many")
+
+            # 2) ZipInfo.file_size disagrees with manifest metadata
+            mismatch_zip = base / "mismatch.zip"
+            with zipfile.ZipFile(mismatch_zip, "w") as zf:
+                zf.writestr("note.txt", b"abcdef")
+                zf.writestr(
+                    "manifest.json",
+                    json.dumps({
+                        "name": "mismatch",
+                        "files": {"note.txt": {"sha256": "0" * 64, "bytes": 2}},
+                    }),
+                )
+            with self.assertRaises(ValueError):
+                clipops_archive.restore_archive(mismatch_zip, base / "out_mismatch")
+
+            # 3) Single member exceeds MAX_ARCHIVE_MEMBER_BYTES
+            big_zip = base / "big.zip"
+            with zipfile.ZipFile(big_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("a.bin", b"hello")
+                zf.writestr(
+                    "manifest.json",
+                    json.dumps({
+                        "name": "big",
+                        "files": {"a.bin": {"sha256": "0" * 64, "bytes": 5}},
+                    }),
+                )
+            with patch.object(clipops_archive, "MAX_ARCHIVE_MEMBER_BYTES", 4, create=True):
+                with self.assertRaises(ValueError):
+                    clipops_archive.restore_archive(big_zip, base / "out_big")
+
+    def test_archive_store_atomic_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = studio_tools.ArchiveStore(root)
+            pid = "a" * 32
+            with patch.object(Path, "write_text", side_effect=AssertionError("must use atomic temp+replace")):
+                saved = store.set_archived(pid, True)
+            self.assertEqual(saved, [pid])
+            self.assertEqual(store.archived_ids(), {pid})
+            self.assertEqual(list(root.glob("*.tmp")), [])
+
+    def test_mutating_project_tools_return_409_when_project_active(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pid = "c" * 32
+            (root / pid).mkdir()
+            engine = Mock()
+            engine.get_project.return_value = {
+                "id": pid,
+                "name": "Active job project",
+                "source": {"name": "clip.mp4", "duration": 10},
+                "status": "processing",
+                "segments": [],
+                "candidates": [],
+            }
+            with DeskServer(0, root, engine) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    def req(method, path, body=None, **headers):
+                        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                        try:
+                            conn.request(method, path, body=body, headers=headers)
+                            res = conn.getresponse()
+                            return res.status, dict(res.getheaders()), res.read()
+                        finally:
+                            conn.close()
+
+                    _, hdrs, _ = req("GET", "/")
+                    cookie = SimpleCookie(hdrs["Set-Cookie"])
+                    auth = {"Cookie": "; ".join(f"{k}={v.value}" for k, v in cookie.items())}
+                    _, _, sess = req("GET", "/api/session", **auth)
+                    headers = {
+                        **auth,
+                        "Origin": f"http://127.0.0.1:{server.server_port}",
+                        "X-ClipOps-CSRF": json.loads(sess)["csrf"],
+                        "Content-Type": "application/json",
+                    }
+                    with server.lock:
+                        server.active.add(pid)
+                    try:
+                        for tool, payload in (
+                            ("autosave", {}),
+                            ("archive-restore", {}),
+                            ("templates", {"save": {"name": "Brand A"}}),
+                        ):
+                            status, _, _ = req(
+                                "POST",
+                                f"/api/projects/{pid}/tools/{tool}",
+                                json.dumps(payload),
+                                **headers,
+                            )
+                            self.assertEqual(status, 409, f"{tool} must reject while project is active")
+                        # Read-only health tool still responds normally.
+                        status, _, _ = req("POST", "/api/tools/health", "{}", **headers)
+                        self.assertEqual(status, 200)
+                    finally:
+                        with server.lock:
+                            server.active.discard(pid)
+                finally:
+                    server.shutdown()
+
+    def test_publishing_readiness_covers_all_eight_platforms_without_mutating_profiles(self):
+        self.assertEqual(
+            set(clipops_social.PROFILES),
+            {"instagram_reels", "facebook_reels", "tiktok", "youtube_shorts"},
+        )
+        destinations = clipops_social.PUBLISHING_DESTINATIONS
+        self.assertEqual(
+            set(destinations),
+            {"tiktok", "instagram", "facebook", "youtube", "threads", "linkedin", "x", "bluesky"},
+        )
+        report = clipops_social.evaluate_publish_readiness("x", caption="x" * 300, duration_s=45)
+        self.assertFalse(report["posted"])
+        self.assertFalse(report["auto_publish"])
+        self.assertFalse(report["ok"])
+        self.assertTrue(any(w["code"] == "caption_too_long" for w in report["warnings"]))
+        self.assertEqual(report["max_chars"], 280)
+
+    def test_windows_launcher_supports_native_python_and_parses_cleanly(self):
+        script = Path(__file__).parent / "START_CLIPOPS_WINDOWS.ps1"
+        text = script.read_text(encoding="utf-8")
+        self.assertIn(r".venv\Scripts\python.exe", text)
+        self.assertIn("ffmpeg.exe", text)
+        ps = shutil.which("powershell") or shutil.which("pwsh")
+        if ps:
+            cmd = (
+                "$t=$null;$e=$null;"
+                f"[void][System.Management.Automation.Language.Parser]::ParseFile('{script}',[ref]$t,[ref]$e);"
+                "if($e.Count -gt 0){$e|ForEach-Object{Write-Host $_};exit 1}"
+            )
+            proc = subprocess.run([ps, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

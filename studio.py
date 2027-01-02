@@ -662,6 +662,10 @@ class DeskHandler(BaseHTTPRequestHandler):
         project = clip = media = None
         rendered = []
         if project_id:
+            if tool in ('autosave', 'archive-restore') or (tool == 'templates' and data.get('save')):
+                with self.server.lock:
+                    if project_id in self.server.active:
+                        raise RequestError(409, 'Wait for the current job to finish before saving or restoring project state.')
             project = self.server.engine.get_project(self.server.root, project_id)
             clip_id = data.pop('clip_id', None)
             if clip_id:

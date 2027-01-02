@@ -14,6 +14,10 @@ import re
 import time
 import zipfile
 
+MAX_ARCHIVE_FILES = 500
+MAX_ARCHIVE_MEMBER_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024
+
 
 def _safe_member(name):
     """Reject absolute, traversal, drive-qualified and duplicate separators."""
@@ -74,23 +78,50 @@ def restore_archive(zip_path, dest_dir):
     dest_dir.mkdir(parents=True, exist_ok=True)
     restored, failed = [], []
     with zipfile.ZipFile(zip_path) as archive:
-        names = set(archive.namelist())
-        if "manifest.json" not in names:
+        infos = archive.infolist()
+        if len(infos) > MAX_ARCHIVE_FILES:
+            raise ValueError(f"Archive contains too many entries (max {MAX_ARCHIVE_FILES})")
+        by_name = {info.filename: info for info in infos}
+        if "manifest.json" not in by_name:
             raise ValueError("Archive manifest is missing")
+        if by_name["manifest.json"].file_size > 4 * 1024 * 1024:
+            raise ValueError("Archive manifest exceeds safe size limit")
         manifest = json.loads(archive.read("manifest.json"))
         if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
             raise ValueError("Archive manifest is invalid")
+        total_bytes = 0
         for name, meta in manifest["files"].items():
             member = _safe_member(name)
-            if name not in names or not isinstance(meta, dict):
+            info = by_name.get(name)
+            if info is None or not isinstance(meta, dict):
                 failed.append({"file": name, "reason": "missing archive member or metadata"})
                 continue
-            data = archive.read(name)
-            if hashlib.sha256(data).hexdigest() != meta.get("sha256"):
-                failed.append({"file": name, "reason": "sha256 mismatch"})
-                continue
-            if len(data) != meta.get("bytes"):
+            expected_bytes = meta.get("bytes")
+            if info.file_size > MAX_ARCHIVE_MEMBER_BYTES:
+                raise ValueError(f"Archive member exceeds safe size limit: {name}")
+            if not isinstance(expected_bytes, int) or expected_bytes < 0 or info.file_size != expected_bytes:
+                raise ValueError(f"Archive member size does not match manifest: {name}")
+            total_bytes += info.file_size
+            if total_bytes > MAX_ARCHIVE_TOTAL_BYTES:
+                raise ValueError("Archive total uncompressed size exceeds safe limit")
+            digest = hashlib.sha256()
+            chunks = []
+            read_bytes = 0
+            with archive.open(info, "r") as stream:
+                while True:
+                    chunk = stream.read(1 << 20)
+                    if not chunk:
+                        break
+                    read_bytes += len(chunk)
+                    if read_bytes > MAX_ARCHIVE_MEMBER_BYTES or read_bytes > expected_bytes:
+                        raise ValueError(f"Archive member expanded beyond safe size limit: {name}")
+                    digest.update(chunk)
+                    chunks.append(chunk)
+            if read_bytes != expected_bytes:
                 failed.append({"file": name, "reason": "byte-count mismatch"})
+                continue
+            if digest.hexdigest() != meta.get("sha256"):
+                failed.append({"file": name, "reason": "sha256 mismatch"})
                 continue
             target = dest_dir.joinpath(*member.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +129,8 @@ def restore_archive(zip_path, dest_dir):
                 raise ValueError("Restore target escapes the selected folder")
             # Never overwrite an existing file during restore.
             with target.open("xb") as handle:
-                handle.write(data)
+                for chunk in chunks:
+                    handle.write(chunk)
             restored.append(name)
     return {"restored": restored, "failed": failed, "ok": not failed,
             "seconds": round(time.perf_counter() - started, 3)}

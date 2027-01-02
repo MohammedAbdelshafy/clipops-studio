@@ -688,3 +688,131 @@ def render_loop(source, output, *, duration_s, crossfade_s=0.5,
             "crossfade_s": crossfade_s,
             "seconds": round(time.perf_counter() - started, 3),
             "note": "local render only; original file untouched"}
+
+
+PUBLISHING_DESTINATIONS = {
+    "tiktok": {
+        "label": "TikTok",
+        "url": "https://www.tiktok.com/upload?lang=en",
+        "max_chars": 2200,
+        "max_duration_s": 600,
+        "recommended_aspect": "9:16",
+        "source_note": "Conservative 2200-char caption cap; duration varies by account.",
+    },
+    "instagram": {
+        "label": "Instagram",
+        "url": "https://www.instagram.com/",
+        "max_chars": 2200,
+        "max_duration_s": 1200,
+        "recommended_aspect": "9:16",
+        "source_note": "Reels guidance: 9:16 organic, keep text inside top 14% / bottom 35% safe box.",
+    },
+    "facebook": {
+        "label": "Facebook",
+        "url": "https://business.facebook.com/latest/composer",
+        "max_chars": 2200,
+        "max_duration_s": None,
+        "recommended_aspect": "9:16",
+        "source_note": "Burn captions in; Meta Reels ads do not auto-caption.",
+    },
+    "youtube": {
+        "label": "YouTube",
+        "url": "https://studio.youtube.com/",
+        "max_chars": 100,
+        "max_duration_s": 180,
+        "recommended_aspect": "9:16",
+        "source_note": "Shorts rule: square/vertical <=180s; 100-char title budget.",
+    },
+    "threads": {
+        "label": "Threads",
+        "url": "https://www.threads.net/",
+        "max_chars": 500,
+        "max_duration_s": 300,
+        "recommended_aspect": "9:16",
+        "source_note": "500-char post limit; manual review recommended.",
+    },
+    "linkedin": {
+        "label": "LinkedIn",
+        "url": "https://www.linkedin.com/feed/",
+        "max_chars": 3000,
+        "max_duration_s": 600,
+        "recommended_aspect": "4:5",
+        "source_note": "3000-char post limit; vertical/4:5 video readable in feed.",
+    },
+    "x": {
+        "label": "X",
+        "url": "https://x.com/compose/post",
+        "max_chars": 280,
+        "max_duration_s": 140,
+        "recommended_aspect": "16:9",
+        "source_note": "Standard 280-char post limit and 140s video baseline (account tiers vary).",
+    },
+    "bluesky": {
+        "label": "Bluesky",
+        "url": "https://bsky.app/",
+        "max_chars": 300,
+        "max_duration_s": 180,
+        "recommended_aspect": "9:16",
+        "source_note": "300-grapheme post limit; manual video upload verification.",
+    },
+}
+
+
+def evaluate_publish_readiness(platform, *, caption="", duration_s=None, dimensions=None):
+    """Evaluate manual handoff readiness for any supported destination.
+
+    Never posts, never authenticates, and never implies live verification.
+    """
+    key = str(platform or "").strip().lower()
+    spec = PUBLISHING_DESTINATIONS.get(key)
+    if spec is None:
+        raise ValueError(
+            f"unknown destination {platform!r}; choose from {sorted(PUBLISHING_DESTINATIONS)}"
+        )
+    text = str(caption or "")
+    char_count = len(text)
+    max_chars = spec["max_chars"]
+    warnings = []
+    if char_count > max_chars:
+        warnings.append({
+            "code": "caption_too_long",
+            "severity": "error",
+            "message": f"Caption is {char_count} chars (over {spec['label']} limit of {max_chars}).",
+        })
+    max_dur = spec["max_duration_s"]
+    if duration_s is not None:
+        dur = float(duration_s)
+        if not math.isfinite(dur) or dur <= 0:
+            warnings.append({
+                "code": "invalid_duration",
+                "severity": "error",
+                "message": "Clip duration must be a positive number of seconds.",
+            })
+        elif max_dur is not None and dur > max_dur:
+            warnings.append({
+                "code": "duration_too_long",
+                "severity": "warning",
+                "message": f"{dur:.1f}s exceeds typical {spec['label']} limit ({max_dur}s).",
+            })
+    if dimensions and len(dimensions) == 2 and all(isinstance(v, (int, float)) and v > 0 for v in dimensions):
+        w, h = dimensions
+        ratio = w / h
+        if spec["recommended_aspect"] == "9:16" and abs(ratio - 9 / 16) > 0.08:
+            warnings.append({
+                "code": "aspect_mismatch",
+                "severity": "info",
+                "message": f"{int(w)}x{int(h)} differs from {spec['label']} recommended 9:16.",
+            })
+    return {
+        "platform": key,
+        "label": spec["label"],
+        "ok": not any(w["severity"] == "error" for w in warnings),
+        "char_count": char_count,
+        "max_chars": max_chars,
+        "recommended_aspect": spec["recommended_aspect"],
+        "warnings": warnings,
+        "source_note": spec["source_note"],
+        "posted": False,
+        "auto_publish": False,
+        "note": "Manual handoff readiness only; ClipOps never posts or verifies live uploads.",
+    }

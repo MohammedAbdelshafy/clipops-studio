@@ -46,11 +46,11 @@ def health_check(*, port=8765, root=None, min_free_gb=2.0):
 
     v = sys.version_info
     add("python", v >= (3, 11), f"{v.major}.{v.minor}.{v.micro}",
-        "Install Python 3.11+ (macOS: brew install python@3.12)")
+        "Install Python 3.11+ (Windows: winget install Python.Python.3.11 · macOS: brew install python@3.12 · Ubuntu: sudo apt-get install python3)")
     for tool in ("ffmpeg", "ffprobe"):
         path = shutil.which(tool)
         add(tool, path, path or "not found",
-            "macOS: brew install ffmpeg · Ubuntu: sudo apt-get install ffmpeg")
+            "Windows: winget install Gyan.FFmpeg · macOS: brew install ffmpeg · Ubuntu: sudo apt-get install ffmpeg")
     try:
         from clipops_fonts import resolve_font
         font = resolve_font("DejaVu Sans")

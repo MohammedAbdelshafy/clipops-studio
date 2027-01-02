@@ -153,7 +153,7 @@ def _now():
 
 # --- client-understandable errors (round 3 #5) ---------------------------
 _FIXES = [
-    (r"ffmpeg|ffprobe", "Install ffmpeg (macOS: brew install ffmpeg), then run Health check."),
+    (r"ffmpeg|ffprobe", "Install ffmpeg (Windows: winget install Gyan.FFmpeg · macOS: brew install ffmpeg · Ubuntu: sudo apt-get install ffmpeg), then run Health check."),
     (r"not found|no such|unavailable|missing", "Refresh the project list; if it persists, re-import the footage."),
     (r"busy|already.*running|queue is full", "Wait for the current job to finish, then try again."),
     (r"disk|space|storage", "Free disk space, then retry. Nothing was overwritten."),
@@ -165,7 +165,9 @@ _FIXES = [
 
 def friendly_error(exc, *, saved="Your project and previous exports were not changed."):
     message = str(exc).splitlines()[0][:300] if str(exc).strip() else "Something went wrong."
-    # Never leak local paths to the UI.
+    # Never leak local paths (Windows drive, UNC, or POSIX) to the UI.
+    message = re.sub(r"[A-Za-z]:\\(?:[^\s\"'<>|]+)", "[local file]", message)
+    message = re.sub(r"\\\\[^\s\"'<>|]+", "[local file]", message)
     message = re.sub(r"(/[\w.\-]+)+", "[local file]", message)
     fix = next((f for pattern, f in _FIXES if re.search(pattern, message, re.I)),
                "Try again; if it repeats, run Health check and share its report.")
@@ -223,7 +225,14 @@ class ArchiveStore:
     def set_archived(self, project_id, archived):
         ids = self._load()
         (ids.add if archived else ids.discard)(project_id)
-        self.path.write_text(json.dumps(sorted(ids)), encoding="utf8")
+        data = json.dumps(sorted(ids))
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as fh:
+                fh.write(data)
+            os.replace(tmp, self.path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         return sorted(ids)
 
     def archived_ids(self):
