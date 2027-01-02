@@ -30,6 +30,18 @@ Run `./launch-studio` after installing the free local dependencies. [First test]
 
 **Desktop creative-review improvements (merged and locally testable):** In **Creative review**, use **Find source moments** to search the existing timestamped transcript in English or Arabic and preview selected in/out points. Use **Analyze visual scene changes** to inspect real frame transitions of that candidate using local FFmpeg. Nothing cuts or changes approvals until you apply and rerender the reviewed edit. [Implementation and constraints](docs/COMPETITIVE_UPGRADE_2026-11-20.md).
 
+**Source-anchored beat storyboard and cached beat previews:** In **Tools → Build beat storyboard**, turn a selected candidate's transcript into stable source-anchored beats, map them onto the shortened timeline, and cache source-frame previews. **Tools → Render beat previews** then uses the existing FFmpeg editor renderer to create independent 720p MP4/SRT/VTT preview bundles with per-beat cache fingerprints; unchanged beats are reused. These are review previews, not final approved exports or HyperFrames motion compositions. The normal full-candidate FFmpeg/QC/approval path remains authoritative. [Design, cache boundaries and regression tests](docs/BEAT_STORYBOARD.md).
+
+**Local AI editorial assistant:** The desktop Tools panel includes **Local AI status** and **AI creative assistant**. The default local provider is Ollama with Qwen3.5-4B; the assistant produces transcript-grounded hook/title/visual-beat proposals and does not modify projects or publish. [Model selection, setup and privacy boundaries](docs/LOCAL_AI.md).
+
+**Daily social intelligence:** Import official platform or Metricool CSV/JSON exports, optionally watch public YouTube channel RSS, and generate private JSON/Markdown/HTML reports with per-platform baselines and measured snapshot changes. Windows Task Scheduler and macOS LaunchAgent installers are included. No auto-publishing or private-platform scraping. [Import format, scheduling and limits](docs/SOCIAL_INTELLIGENCE.md).
+
+**Astra 6.3 desktop review:** Use **Tools → Astra 6.3 review** on a project with an immutable timed transcript. Studio produces a deterministic evidence report in the project's private `.clipops-tools/astra-reports/` artifact folder; it does not modify project state or the timeline, call a hosted model, render, approve or publish. The command-line report workflow remains available. [Astra 6.3 workflow and evidence rules](docs/ASTRA_6_3_WORKFLOW.md).
+
+**Cross-platform handoff:** Moe can clone the shared branch on macOS, install local dependencies and the same model independently, and fast-forward the code without sharing source footage or local project roots. [Windows/macOS setup and safe update workflow](docs/SHARING_WITH_MOE.md).
+
+**Free-first provider strategy:** documents the current Zapier, Cloudflare, OpenRouter, Hugging Face, NVIDIA, Metricool and ClippingAlpha fit and usage boundaries. Local editing never depends on a cloud account. [Provider matrix and no-cost architecture](docs/PROVIDER_STRATEGY.md).
+
 > **Historical roadmap:** The Remotion generator documented below was scoped in October 2026 but is **not** in this repository. It is separate from the implemented FFmpeg pilot. Historical test claims refer to their recorded environments, not the current browser test.
 
 ## Planned pipeline: layout (not in this repo yet)

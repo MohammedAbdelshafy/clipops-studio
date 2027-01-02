@@ -4,15 +4,17 @@ This is a deterministic, local specialist workflow layered on the existing ClipO
 It deliberately reuses `clipops_creative_review.py`, `clipops_moments.py` and
 `clipops_skill_checks.py`. It does not create a parallel media pipeline.
 
-## Run locally
+## Run in Studio or from the command line
 
-From the ClipOps repository, use a private test or project folder:
+In the desktop app, open a project with an immutable timed transcript and choose **Tools → Astra 6.3 review**. Studio saves Markdown and JSON report artifacts under that project's private `.clipops-tools/astra-reports/` folder. This adds review artifacts only; it does not alter `project.json`, the transcript revision or the timeline. The action does not call a model, render, approve or publish. The command-line form continues to write to a new output folder outside the project directory.
+
+For a command-line run, use a private test or project folder:
 
 ```powershell
 python clipops_astra_workflow.py "C:\\private\\clipops-projects\\PROJECT_ID" --generated-count 5 --out "C:\\private\\astra-reports\\PROJECT_ID"
 ```
 
-The command requires the existing immutable timed transcript. It reads the project's
+Both entry points require the existing immutable timed transcript. The workflow reads the project's
 `project.json` and transcript revision, checks source duration and candidate bounds,
 reviews stored candidates, optionally adds non-overlapping heuristic transcript windows,
 checks verbatim quotes and structural transcript risks, then writes JSON and Markdown

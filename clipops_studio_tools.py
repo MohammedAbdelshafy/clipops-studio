@@ -44,6 +44,10 @@ import clipops_watermark as watermark_mod
 import clipops_archive as archive_mod
 import clipops_autosave as autosave_mod
 import clipops_cache as cache_mod
+import clipops_beats
+import clipops_social_intel
+import clipops_local_ai
+import clipops_astra_workflow as astra_mod
 import clipops_update as update_mod
 import clipops_config as config_mod
 
@@ -52,7 +56,7 @@ TOOLS = ("health", "presets", "caption-qc", "hooks", "tighten", "audio-qc",
          "accessibility", "estimator", "templates", "queue", "delivery-pack",
          "transcript-edit", "reframe", "caption-ass", "brand-check",
          "proxy-generate", "approval-pack", "watermark-plan", "archive-restore",
-         "autosave", "render-cache", "update-check", "config-logging")
+         "autosave", "render-cache", "storyboard", "beat-preview", "astra-review", "social-intel", "local-ai", "ai-creative", "update-check", "config-logging")
 PRESET_NAMES = tuple(presets.PRESETS)
 
 _AUTOSAVERS = {}
@@ -620,6 +624,252 @@ def run_tool(tool, *, project=None, clip=None, options=None, root=None,
                   "artifact": _artifact(saved_path.parent, saved_path.name, "Download autosave recovery snapshot"),
                   "note": "Recovery is offered for inspection; it is never auto-applied over the active project."}
         summary = "Local recovery snapshot saved. Nothing was automatically restored."
+    elif tool == "astra-review":
+        if root is None or not isinstance(project, dict):
+            raise ValueError("Astra 6.3 review needs an open local project")
+        project_id = str(project.get("id", ""))
+        if not re.fullmatch(r"[a-f0-9]{32}", project_id):
+            raise ValueError("The current project ID is invalid")
+        project_dir = Path(root).expanduser().resolve() / project_id
+        if project_dir.is_symlink() or not project_dir.is_dir():
+            raise FileNotFoundError("Astra project folder is unavailable")
+        project_tools = _tool_dir(root, project)
+        report_root = project_tools / "astra-reports"
+        if report_root.is_symlink():
+            raise ValueError("Astra report root cannot be a symlink")
+        report_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not report_root.resolve().is_relative_to(project_tools.resolve()):
+            raise ValueError("Astra report root escaped the private project tools folder")
+        project_reports = report_root
+        report = astra_mod.build_review(
+            project_dir,
+            generated_count=max(0, min(8, int(options.get("generated_count", 5)))),
+        )
+        report_directory = project_reports / uuid.uuid4().hex
+        report_directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+        clipops_beats._atomic_write(
+            report_directory / "astra_clipops_review.json",
+            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        )
+        clipops_beats._atomic_write(
+            report_directory / "astra_clipops_review.md",
+            astra_mod.render_markdown(report),
+        )
+        result = {
+            "engine": report["engine"],
+            "decision": report["decision"],
+            "candidate_count": report["candidate_count"],
+            "human_review_required": True,
+            "project_files_modified": False,
+            "network_calls": False,
+            "model_calls": False,
+            "rendered": False,
+            "approval_granted": False,
+            "published": False,
+            "artifacts": [
+                _artifact(report_directory, "astra_clipops_review.md", "Open Astra 6.3 review"),
+                _artifact(report_directory, "astra_clipops_review.json", "Download Astra 6.3 JSON"),
+            ],
+            "note": (
+                "Deterministic transcript-evidence review only. The report is outside the project folder. "
+                "It does not mutate project data, call a model, render, approve or publish."
+            ),
+        }
+        summary = (
+            f"Astra 6.3 reviewed {report['candidate_count']} candidate(s): {report['decision']}. "
+            "Human editorial review is still required."
+        )
+    elif tool == "beat-preview":
+        if not media_path:
+            raise ValueError("Beat preview rendering needs the original source file")
+        source = (project or {}).get("source") or {}
+        plan = clipops_beats.build_storyboard_plan(
+            (project or {}).get("segments", []) or [],
+            source_duration=source.get("duration"),
+            clip=clip,
+            source_name=str(source.get("name") or Path(media_path).name),
+        )
+        brand = (project or {}).get("brand") or {}
+        safe_brand = {
+            key: brand[key] for key in
+            ("font", "accent", "text", "background", "speaker_colors")
+            if key in brand
+        } if isinstance(brand, dict) else {}
+        requested_framing = (project or {}).get("framing") or "contain"
+        supported_framings = {"contain", "crop", "faces", "speaker", "split"}
+        preview_framing = (
+            requested_framing if requested_framing in supported_framings else "contain"
+        )
+        preview_settings = {
+            "style": (project or {}).get("style") or "podcast",
+            "platform": (project or {}).get("platform") or "shorts",
+            "resolution": 720,
+            "framing": preview_framing,
+            "brand": safe_brand,
+            "speaker_positions": (project or {}).get("speaker_positions") or {},
+            "cleanup": bool((project or {}).get("cleanup", False)),
+            "push_in": False,
+            "encoder": options.get("encoder", "auto"),
+        }
+        source_digest = cache_mod.hash_file(media_path)
+        base = _tool_dir(root, project)
+        storyboard_root = base / "storyboards"
+        storyboard_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if storyboard_root.is_symlink() or not storyboard_root.resolve().is_relative_to(base.resolve()):
+            raise ValueError("Storyboard folder is not a safe project path")
+        directory = storyboard_root / plan["plan_id"]
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink() or not directory.resolve().is_relative_to(storyboard_root.resolve()):
+            raise ValueError("Storyboard output folder is not a safe project path")
+        previews = clipops_beats.render_beat_previews(
+            media_path, plan, (project or {}).get("segments", []) or [],
+            directory, preview_settings, source_sha256=source_digest,
+        )
+        preview = clipops_beats.write_storyboard(
+            media_path, plan, directory, source_sha256=source_digest,
+        )
+        result = {
+            "plan_id": plan["plan_id"],
+            **previews,
+            "requested_framing": requested_framing,
+            "preview_framing": preview_framing,
+            "framing_fallback_applied": requested_framing != preview_framing,
+            "frame_count": preview["frame_count"],
+            "cached_frames": preview["cached_frames"],
+            "preview_failures": preview["preview_failures"],
+            "timeline_duration": plan["timeline_duration"],
+            "human_approval_required": True,
+            "edits_applied": False,
+            "final_video_rendered": False,
+            "external_calls": 0,
+            "artifacts": [
+                _artifact(directory, "index.html", "Open beat preview review"),
+                _artifact(directory, "storyboard.json", "Download beat preview manifest"),
+            ],
+            "note": (
+                "Each beat is encoded separately by ClipOps' existing FFmpeg editor renderer and cached by "
+                "source, beat ranges and render settings. These are 720p review previews, not final deliverables; "
+                "they do not add HyperFrames motion graphics, change the project, approve clips or replace final QC."
+            ),
+        }
+        summary = (
+            f"Rendered {previews['rendered_count']} beat preview(s), reused {previews['cached_count']} cached preview(s), "
+            f"and encountered {previews['failure_count']} preview failure(s). Human review required."
+        )
+    elif tool == "social-intel":
+        if root is None or not isinstance(project, dict):
+            raise ValueError("Daily social intelligence needs an open local project")
+        directory = _tool_dir(root, project) / "social-intel"
+        report = clipops_social_intel.run_daily(
+            root,
+            output_directory=directory,
+            fetch_public_feeds=bool(options.get("fetch", True)),
+        )
+        result = {
+            **report,
+            "artifacts": [
+                _artifact(directory, "index.html", "Open daily social intelligence report"),
+                _artifact(directory, f"social-intel-{report['date']}.md", "Download Markdown report"),
+                _artifact(directory, f"social-intel-{report['date']}.json", "Download JSON report"),
+            ],
+            "note": (
+                "Read-only local report. Import official platform or Metricool CSV/JSON exports "
+                "into the private .clipops-social-intel/inbox folder. Public YouTube RSS reports "
+                "new uploads only; it does not provide performance analytics. Nothing is published."
+            ),
+        }
+        summary = (
+            f"Daily intelligence report created: {report['post_count']} imported posts across "
+            f"{report['platform_count']} platform/account group(s), and "
+            f"{report['new_youtube_uploads']} recent public YouTube upload(s)."
+        )
+    elif tool == "local-ai":
+        result = clipops_local_ai.check_status()
+        if result.get("model_installed"):
+            summary = f"Local Ollama is ready with {result['model']}."
+        elif result.get("available"):
+            summary = f"Ollama is running, but {result['model']} is not installed."
+        else:
+            summary = "Local Ollama is not running. Install Ollama and the configured Qwen model to enable private AI assistance."
+    elif tool == "ai-creative":
+        if not isinstance(project, dict):
+            raise ValueError("AI creative assistance needs an open local project")
+        result = clipops_local_ai.generate_clip_ideas(
+            (project or {}).get("segments", []) or [],
+            clip,
+        )
+        summary = (
+            f"Local AI generated {len(result['hooks'])} hooks, {len(result['titles'])} titles and "
+            f"{len(result['visual_beats'])} anchored visual ideas. Review before use."
+        )
+    elif tool == "storyboard":
+        if not media_path:
+            raise ValueError("Storyboard needs the original source file")
+        source = (project or {}).get("source") or {}
+        plan = clipops_beats.build_storyboard_plan(
+            (project or {}).get("segments", []) or [],
+            source_duration=source.get("duration"),
+            clip=clip,
+            source_name=str(source.get("name") or Path(media_path).name),
+        )
+        brand = (project or {}).get("brand") or {}
+        safe_brand = {
+            key: brand[key] for key in
+            ("font", "accent", "text", "background", "speaker_colors")
+            if key in brand
+        } if isinstance(brand, dict) else {}
+        render_settings = {
+            "preset": preset_name,
+            "profile": profile,
+            "style": (project or {}).get("style"),
+            "resolution": (project or {}).get("resolution"),
+            "framing": (project or {}).get("framing"),
+            "caption_style": options.get("caption_style", "bold_punch"),
+            "brand": safe_brand,
+        }
+        # Hash the potentially multi-gigabyte source once, not once per beat.
+        source_digest = cache_mod.hash_file(media_path)
+        for beat in plan["beats"]:
+            beat["render_cache_fingerprint"] = clipops_beats.beat_render_cache_key(
+                media_path, beat, render_settings, source_sha256=source_digest
+            )
+            beat["render_cache_stage"] = "fingerprint_ready_not_rendered"
+            beat["cache_dependencies"] = list(beat.get("transition_dependencies", []))
+        base = _tool_dir(root, project)
+        storyboard_root = base / "storyboards"
+        storyboard_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if storyboard_root.is_symlink() or not storyboard_root.resolve().is_relative_to(base.resolve()):
+            raise ValueError("Storyboard folder is not a safe project path")
+        directory = storyboard_root / plan["plan_id"]
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink() or not directory.resolve().is_relative_to(storyboard_root.resolve()):
+            raise ValueError("Storyboard output folder is not a safe project path")
+        preview = clipops_beats.write_storyboard(
+            media_path, plan, directory, source_sha256=source_digest)
+        result = {
+            "plan_id": plan["plan_id"],
+            "beat_count": preview["beat_count"],
+            "frame_count": preview["frame_count"],
+            "cached_frames": preview["cached_frames"],
+            "preview_failures": preview["preview_failures"],
+            "timeline_duration": plan["timeline_duration"],
+            "human_approval_required": plan["human_approval_required"],
+            "edits_applied": False,
+            "final_video_rendered": False,
+            "external_calls": 0,
+            "artifacts": [
+                _artifact(directory, "index.html", "Open storyboard review"),
+                _artifact(directory, "storyboard.json", "Download storyboard manifest"),
+            ],
+            "note": (
+                "Source stills and beat cache fingerprints only. No per-beat MP4 was rendered; "
+                "final export continues through the existing FFmpeg render, QC and approval path."
+            ),
+        }
+        summary = (
+            f"Storyboard created for {preview['beat_count']} beat(s), "
+            f"with {preview['frame_count']} local frame preview(s). Review required."
+        )
     elif tool == "render-cache":
         if not media_path:
             raise ValueError("Render cache lookup needs the original source file")

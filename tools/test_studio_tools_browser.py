@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small Chromium smoke for the real Tools tab and all 12 Round-4 modules."""
+"""Chromium smoke for Studio tools, storyboard, social intelligence and approval artifacts."""
 import json
 import logging
 import shutil
@@ -80,6 +80,17 @@ def main():
         root = Path(tmp)
         project_dir = root / PROJECT_ID
         project_dir.mkdir()
+        transcript_name = "transcript-" + ("a" * 32) + ".json"
+        (project_dir / transcript_name).write_text(json.dumps([
+            {"start": 0.0, "end": 0.5, "text": "A short synthetic smoke test."},
+            {"start": 0.5, "end": 1.0, "text": "No customer footage is included."},
+        ]), encoding="utf-8")
+        (project_dir / "project.json").write_text(json.dumps({
+            "id": PROJECT_ID,
+            "transcript_file": transcript_name,
+            "source": {"duration": 1.0},
+            "candidates": PROJECT["candidates"],
+        }), encoding="utf-8")
         media = root / "smoke-source.mp4"
         make_fixture(media)
         server = DeskServer(0, root, SmokeEngine(media))
@@ -101,13 +112,13 @@ def main():
                 page.goto(url + f"/#desk/{PROJECT_ID}")
                 expect(page.get_by_role("heading", name="Round Four UI Smoke")).to_be_visible(timeout=10000)
                 page.locator('button[data-tab="tools"]').click()
-                expect(page.locator("button[data-tool]")).to_have_count(28)
+                expect(page.locator("button[data-tool]")).to_have_count(34)
 
                 tools = [
                     "transcript-edit", "reframe", "caption-ass", "brand-check",
                     "proxy-generate", "approval-pack", "watermark-plan",
                     "archive-restore", "autosave", "render-cache",
-                    "update-check", "config-logging",
+                    "update-check", "config-logging", "storyboard", "beat-preview", "astra-review", "social-intel", "local-ai",
                 ]
                 for tool in tools:
                     button = page.locator(f'button[data-tool="{tool}"]')
@@ -143,10 +154,63 @@ def main():
                         expect(approval_page.locator("h1")).to_have_text("Synthetic UI smoke")
                         expect(approval_page.locator("video")).to_be_visible()
                         approval_page.close()
+                    elif tool == "storyboard":
+                        with page.expect_popup() as popup:
+                            page.locator(".tool-artifacts a").filter(has_text="Open storyboard review").click()
+                        storyboard_page = popup.value
+                        expect(storyboard_page.locator("h1")).to_contain_text("beat storyboard")
+                        expect(storyboard_page.locator(".beat")).to_have_count(2)
+                        storyboard_page.close()
+                    elif tool == "beat-preview":
+                        beat_result = json.loads(page.locator(".tool-json").inner_text())
+                        print("BEAT_PREVIEW_RESULT " + json.dumps(beat_result, ensure_ascii=False), flush=True)
+                        assert beat_result.get("failure_count") == 0, beat_result
+                        assert beat_result.get("rendered_count", 0) + beat_result.get("cached_count", 0) == 2, beat_result
+                        assert beat_result.get("requested_framing") == "center"
+                        assert beat_result.get("preview_framing") == "contain"
+                        assert beat_result.get("framing_fallback_applied") is True
+                        with page.expect_popup() as popup:
+                            page.locator(".tool-artifacts a").filter(has_text="Open beat preview review").click()
+                        beat_page = popup.value
+                        expect(beat_page.locator("h1")).to_contain_text("beat storyboard")
+                        expect(beat_page.locator(".beat video")).to_have_count(2, timeout=15000)
+                        expect(beat_page.locator(".intro")).to_contain_text("review artifact only")
+                        beat_page.close()
+                        # A second unchanged run must reuse both independent MP4 previews.
+                        page.locator('button[data-tool="beat-preview"]').click()
+                        expect(page.locator(".tool-result p").first).to_contain_text(
+                            "reused 2 cached preview(s)", timeout=45000
+                        )
+                        expect(page.locator(".tool-progress")).to_have_count(0)
+                        cached_result = json.loads(page.locator(".tool-json").inner_text())
+                        assert cached_result.get("failure_count") == 0, cached_result
+                        assert cached_result.get("cached_count") == 2, cached_result
+                        assert cached_result.get("rendered_count") == 0, cached_result
+                        print("PASS beat-preview cache: second run reused both MP4/SRT/VTT bundles", flush=True)
+                    elif tool == "astra-review":
+                        with page.expect_download() as download:
+                            page.locator(".tool-artifacts a").filter(has_text="Open Astra 6.3 review").click()
+                        assert download.value.suggested_filename == "astra_clipops_review.md"
+                        review_text = Path(download.value.path()).read_text(encoding="utf-8")
+                        assert "# Astra 6.3" in review_text
+                        assert "HUMAN REVIEW REQUIRED" in review_text
+                        with page.expect_download() as json_download:
+                            page.locator(".tool-artifacts a").filter(has_text="Download Astra 6.3 JSON").click()
+                        assert json_download.value.suggested_filename == "astra_clipops_review.json"
+                        json_report = json.loads(Path(json_download.value.path()).read_text(encoding="utf-8"))
+                        assert json_report["engine"] == "astra-6.3-clipops-review"
+                        assert json_report["guardrails"]["project_files_modified"] is False
+                    elif tool == "social-intel":
+                        with page.expect_popup() as popup:
+                            page.locator(".tool-artifacts a").filter(has_text="Open daily social intelligence report").click()
+                        intel_page = popup.value
+                        expect(intel_page.locator("h1")).to_have_text("ClipOps Daily Social Intelligence")
+                        expect(intel_page.locator("body")).to_contain_text("No analytics imported yet")
+                        intel_page.close()
                     print(f"PASS {tool}: {summary[:150]}", flush=True)
 
                 assert not errors, errors
-                print("PASS Chromium: Tools tab, 12 live modules, artifact downloads and no page errors", flush=True)
+                print("PASS Chromium: Tools tab, 17 live modules incl cached beat-video previews, Astra 6.3, social intelligence and local AI status", flush=True)
         finally:
             server.shutdown()
             server.server_close()

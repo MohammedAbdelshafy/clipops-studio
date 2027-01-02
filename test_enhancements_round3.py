@@ -26,7 +26,7 @@ class ToolDispatch(unittest.TestCase):
     def test_all_non_media_tools_run(self):
         import logging
         media_tools = {"audio-qc", "thumbnails", "delivery-pack", "proxy-generate",
-                       "approval-pack", "render-cache", "config-logging"}
+                       "approval-pack", "render-cache", "storyboard", "beat-preview", "astra-review", "ai-creative", "config-logging"}
         logger = logging.getLogger("clipops")
         before_handlers = set(logger.handlers)
         try:
