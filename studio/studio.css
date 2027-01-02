@@ -189,13 +189,13 @@ main{padding:30px clamp(18px,3.2vw,52px) 56px;max-width:1780px;margin:auto;outli
   box-shadow:0 0 18px rgba(168,85,247,0.28);
 }
 .button.primary{
-  background:linear-gradient(135deg,#9333ea 0%,#7c3aed 55%,#6d28d9 100%);
+  background:linear-gradient(135deg,#7e22ce 0%,#6d28d9 55%,#5b21b6 100%);
   border-color:rgba(216,180,254,0.65);
   color:#fff;
-  box-shadow:0 8px 24px rgba(124,58,237,0.4);
+  box-shadow:0 8px 24px rgba(124,58,237,0.42);
 }
 .button.primary:hover:not(:disabled){
-  background:linear-gradient(135deg,#a855f7 0%,#7c3aed 50%,#5b21b6 100%);
+  background:linear-gradient(135deg,#9333ea 0%,#7e22ce 50%,#5b21b6 100%);
   box-shadow:0 10px 30px rgba(168,85,247,0.58);
 }
 .button.dark{
@@ -534,12 +534,12 @@ dialog .error-banner:empty{display:none}
 }
 .hero-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
 .hero-actions .button{
-  background:linear-gradient(135deg,#c084fc 0%,#8b5cf6 52%,#6d28d9 100%);
+  background:linear-gradient(135deg,#9333ea 0%,#7c3aed 52%,#5b21b6 100%);
   color:#fff;border-color:rgba(245,208,254,0.72);font-weight:720;
-  box-shadow:0 0 28px rgba(192,132,252,0.48);
+  box-shadow:0 0 28px rgba(168,85,247,0.5);
 }
 .hero-actions .button:hover{
-  background:linear-gradient(135deg,#d8b4fe 0%,#9333ea 52%,#6d28d9 100%);
+  background:linear-gradient(135deg,#7e22ce 0%,#6d28d9 52%,#4c1d95 100%);
   box-shadow:0 0 36px rgba(216,180,254,0.68);
 }
 .hero-actions span{font-size:11px;color:#d8b4fe}
@@ -764,7 +764,7 @@ html.depth-on .tool-button{
   background:#090514;color:#fff;font-size:1.25rem;border:1px solid var(--line);
 }
 .caption-style-bold{font-weight:800;text-transform:uppercase}
-.caption-style-karaoke{font-weight:700;background:linear-gradient(90deg,#c084fc 50%,#140c2c 50%);color:#fff}
+.caption-style-karaoke{font-weight:700;background:linear-gradient(90deg,#9333ea 50%,#140c2c 50%);color:#fff}
 .caption-style-minimal{font-weight:400;font-size:1rem;background:rgba(12,6,28,.82)}
 .caption-style-arabic{direction:rtl;font-weight:700}
 .tool-progress{

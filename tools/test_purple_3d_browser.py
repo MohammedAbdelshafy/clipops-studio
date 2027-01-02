@@ -189,10 +189,18 @@ def main():
                 if args.screenshots:
                     page.screenshot(path=str(args.screenshots / "studio-purple-library.png"))
 
-                # 2. Depth toggle pauses 3D canvas cleanly
+                # 2. Depth toggle pauses 3D canvas cleanly and clears pixels
                 page.get_by_role("button", name="Disable 3D depth motion").click()
                 page.wait_for_timeout(80)
                 assert page.evaluate("window.__clipopsCosmos.running") is False
+                # Verify hero CTA gradient stops meet WCAG AA (>= 4.5:1 against white text)
+                hero_bg = page.locator(".hero-actions .button").evaluate("el => getComputedStyle(el).backgroundImage")
+                import re
+                stops = [tuple(int(n) for n in m) for m in re.findall(r"rgb\((\d+),\s*(\d+),\s*(\d+)\)", hero_bg)]
+                assert stops, f"Expected gradient stops on hero CTA: {hero_bg}"
+                for stop in stops:
+                    ratio = _contrast_ratio((255, 255, 255), stop)
+                    assert ratio >= 4.5, f"Hero CTA gradient stop {stop} contrast {ratio:.2f} < 4.5:1"
                 page.get_by_role("button", name="Enable 3D depth motion").click()
                 page.wait_for_timeout(80)
                 assert page.evaluate("window.__clipopsCosmos.running") is True
@@ -269,6 +277,15 @@ def main():
                 assert "\\n\\n" not in cap_val, f"Literal backslash-n found in caption: {cap_val!r}"
                 assert "\n\n" in cap_val, f"Expected real paragraph newlines in caption: {cap_val!r}"
                 expect(page.locator(".char-count").first).to_contain_text("/")
+                # Verify LinkedIn caption >2200 chars persists across reload
+                li_box = page.locator(".publish-target").filter(has_text="Brand LinkedIn").locator("[data-publish-caption]")
+                long_caption = "A" * 2900
+                li_box.fill(long_caption)
+                page.reload()
+                expect(page.get_by_role("heading", name="Publishing desk")).to_be_visible()
+                li_box = page.locator(".publish-target").filter(has_text="Brand LinkedIn").locator("[data-publish-caption]")
+                expect(li_box).to_have_value(long_caption)
+                expect(page.locator(".publish-target").filter(has_text="Brand LinkedIn").locator(".char-count")).to_have_text("2900 / 3000 chars")
 
                 # 8. Mobile viewport (390x844): zero overflow and cosmos paused
                 page.set_viewport_size({"width": 390, "height": 844})

@@ -99,6 +99,7 @@ class DeskServer(ThreadingHTTPServer):
         self.tool_slots = threading.BoundedSemaphore(1)
         self.lock = threading.RLock()
         self.active = set()
+        self.mutating_tools = set()
         self.worker_errors = {}
         self.session = secrets.token_urlsafe(32)
         self.csrf = secrets.token_urlsafe(32)
@@ -129,7 +130,7 @@ class DeskServer(ThreadingHTTPServer):
 
     def queue_job(self, project_id, count, clip_ids=None, proxy=False):
         with self.lock:
-            if project_id in self.active:
+            if project_id in self.active or project_id in self.mutating_tools:
                 raise RequestError(409, 'This project already has a job running.')
             if not self.slots.acquire(blocking=False):
                 raise RequestError(429, 'The render queue is full. Try again after a job finishes.')
@@ -661,41 +662,50 @@ class DeskHandler(BaseHTTPRequestHandler):
             raise RequestError(400, 'Metrics CSV must be text under 200 KB.')
         project = clip = media = None
         rendered = []
-        if project_id:
-            if tool in ('autosave', 'archive-restore') or (tool == 'templates' and data.get('save')):
-                with self.server.lock:
-                    if project_id in self.server.active:
-                        raise RequestError(409, 'Wait for the current job to finish before saving or restoring project state.')
-            project = self.server.engine.get_project(self.server.root, project_id)
-            clip_id = data.pop('clip_id', None)
-            if clip_id:
-                clip = next((c for c in project.get('candidates', [])
-                             if c.get('id') == clip_id), None)
-                if clip is None:
-                    raise RequestError(404, 'Candidate not found.')
-            if tool in ('audio-qc', 'thumbnails'):
-                kind = 'export' if clip and clip.get('rendered') else 'source'
-                media = self.server.engine.get_media_path(
-                    self.server.root, project_id,
-                    clip_id=clip['id'] if kind == 'export' else None, kind=kind)
-            elif tool in ('reframe', 'proxy-generate', 'render-cache', 'storyboard', 'beat-preview'):
-                media = self.server.engine.get_media_path(self.server.root, project_id, kind='source')
-            elif tool == 'approval-pack':
-                if not clip or not clip.get('rendered'):
-                    raise RequestError(400, 'Render the selected candidate before creating its approval pack.')
-                media = self.server.engine.get_media_path(
-                    self.server.root, project_id, clip_id=clip['id'], kind='export')
-            if tool == 'delivery-pack':
-                for c in project.get('candidates', []):
-                    if c.get('rendered') and c.get('review') == 'approved':
-                        rendered.append(self.server.engine.get_media_path(
-                            self.server.root, project_id, clip_id=c['id'], kind='export'))
+        mutating = bool(
+            project_id and (tool in ('autosave', 'archive-restore') or (tool == 'templates' and data.get('save')))
+        )
         if not self.server.tool_slots.acquire(blocking=False):
             raise RequestError(429, 'Another tool is running. Wait for it to finish.')
         try:
-            self._json(studio_tools.run_tool(
-                tool, project=project, clip=clip, options=data,
-                root=self.server.root, media_path=media, rendered_paths=rendered))
+            if mutating:
+                with self.server.lock:
+                    if project_id in self.server.active or project_id in self.server.mutating_tools:
+                        raise RequestError(409, 'Wait for the current job to finish before saving or restoring project state.')
+                    self.server.mutating_tools.add(project_id)
+            try:
+                if project_id:
+                    project = self.server.engine.get_project(self.server.root, project_id)
+                    clip_id = data.pop('clip_id', None)
+                    if clip_id:
+                        clip = next((c for c in project.get('candidates', [])
+                                     if c.get('id') == clip_id), None)
+                        if clip is None:
+                            raise RequestError(404, 'Candidate not found.')
+                    if tool in ('audio-qc', 'thumbnails'):
+                        kind = 'export' if clip and clip.get('rendered') else 'source'
+                        media = self.server.engine.get_media_path(
+                            self.server.root, project_id,
+                            clip_id=clip['id'] if kind == 'export' else None, kind=kind)
+                    elif tool in ('reframe', 'proxy-generate', 'render-cache', 'storyboard', 'beat-preview'):
+                        media = self.server.engine.get_media_path(self.server.root, project_id, kind='source')
+                    elif tool == 'approval-pack':
+                        if not clip or not clip.get('rendered'):
+                            raise RequestError(400, 'Render the selected candidate before creating its approval pack.')
+                        media = self.server.engine.get_media_path(
+                            self.server.root, project_id, clip_id=clip['id'], kind='export')
+                    if tool == 'delivery-pack':
+                        for c in project.get('candidates', []):
+                            if c.get('rendered') and c.get('review') == 'approved':
+                                rendered.append(self.server.engine.get_media_path(
+                                    self.server.root, project_id, clip_id=c['id'], kind='export'))
+                self._json(studio_tools.run_tool(
+                    tool, project=project, clip=clip, options=data,
+                    root=self.server.root, media_path=media, rendered_paths=rendered))
+            finally:
+                if mutating:
+                    with self.server.lock:
+                        self.server.mutating_tools.discard(project_id)
         finally:
             self.server.tool_slots.release()
 

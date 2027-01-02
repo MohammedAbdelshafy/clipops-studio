@@ -163,14 +163,24 @@ _FIXES = [
 ]
 
 
+def _redact_paths(text):
+    # Handle Windows extended-length, UNC, drive (both \ and /), and POSIX paths
+    # including spaces up to common delimiters.
+    text = re.sub(r"\\\\\?\\[A-Za-z]:\\(?:[^\"'<>|\r\n]*?\.(?:mp4|mov|mkv|webm|json|srt|vtt|ass|wav|mp3|zip|py|exe|txt|log|png|jpg|ttf|otf)\b|[^\s\"'<>|]+)", "[local file]", text, flags=re.I)
+    text = re.sub(r"\\\\[^\\/\s\"'<>|]+[\\/][^\r\n\"'<>|]*?(?:\.(?:mp4|mov|mkv|webm|json|srt|vtt|ass|wav|mp3|zip|py|exe|txt|log|png|jpg|ttf|otf)\b|(?=\s+(?:and|or|to|from|for|in|at|with)\b|[\"'<>|\r\n]|$))", "[local file]", text, flags=re.I)
+    text = re.sub(r"[A-Za-z]:[\\/][^\r\n\"'<>|]*?(?:\.(?:mp4|mov|mkv|webm|json|srt|vtt|ass|wav|mp3|zip|py|exe|txt|log|png|jpg|ttf|otf)\b|(?=\s+(?:and|or|to|from|for|in|at|with)\b|[\"'<>|\r\n]|$))", "[local file]", text, flags=re.I)
+    text = re.sub(r"[A-Za-z]:[\\/][^\s\"'<>|]+", "[local file]", text)
+    text = re.sub(r"\\\\[^\s\"'<>|]+", "[local file]", text)
+    text = re.sub(r"(/[\w.\-]+)+", "[local file]", text)
+    return text
+
+
 def friendly_error(exc, *, saved="Your project and previous exports were not changed."):
-    message = str(exc).splitlines()[0][:300] if str(exc).strip() else "Something went wrong."
-    # Never leak local paths (Windows drive, UNC, or POSIX) to the UI.
-    message = re.sub(r"[A-Za-z]:\\(?:[^\s\"'<>|]+)", "[local file]", message)
-    message = re.sub(r"\\\\[^\s\"'<>|]+", "[local file]", message)
-    message = re.sub(r"(/[\w.\-]+)+", "[local file]", message)
-    fix = next((f for pattern, f in _FIXES if re.search(pattern, message, re.I)),
+    raw_message = str(exc).splitlines()[0][:300] if str(exc).strip() else "Something went wrong."
+    # Match remediation guidance before redacting local paths (e.g., C:\tools\ffmpeg.exe).
+    fix = next((f for pattern, f in _FIXES if re.search(pattern, raw_message, re.I)),
                "Try again; if it repeats, run Health check and share its report.")
+    message = _redact_paths(raw_message)
     return {"error": message, "what_happened": message, "what_to_do": fix,
             "what_was_saved": saved}
 

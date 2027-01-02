@@ -1,9 +1,9 @@
 # ClipOps Studio — Audit, Security Hardening & Purple 3D Interactive Overhaul
 
-**Date:** 2 January 2027  
-**Branch:** `feature/clipops-purple-3d-studio-20270102`  
-**Base:** `main` (`655188e`, including merged PR #38) + PR #40 + PR #41 + Jan-1 Windows runtime fixes (`e1deade`)  
-**Scope:** Local-first, loopback-only (`127.0.0.1:8765`), strict CSP (`default-src 'self'`), zero paid APIs, zero scraping, zero auto-publishing, exact-render human approval gate preserved.
+**Date:** 2 January 2027
+**Branch:** `feature/clipops-purple-3d-studio-20270102`
+**Base:** `main` (`655188e`, including merged PR #38) + PR #40 + PR #41 + Jan-1 Windows runtime fixes (`e1deade`)
+**Scope:** Local-first, loopback-only (`127.0.0.1:8765`), strict CSP (`default-src 'self'; img-src 'self' data:;`), zero paid APIs, zero scraping, zero auto-publishing, exact-render human approval gate preserved.
 
 ## Root Cause — Why the Launched App Looked Old
 
@@ -22,7 +22,7 @@
 
 ## Flagship Purple 3D Interactive Studio Design
 
-- **Deep royal obsidian-amethyst cosmic theme** (`#070412`, layered aurora radial gradients `#2e1065` / `#4c1d95` / `#1e1b4b`, frosted dark-violet glass panels, electric violet `#a855f7 → #7c3aed → #6d28d9` primary actions with white text >= 4.5:1 contrast, `#c084fc` focus rings).
+- **Deep royal obsidian-amethyst cosmic theme** (`#070412`, layered aurora radial gradients `#2e1065` / `#4c1d95` / `#1e1b4b`, frosted dark-violet glass panels, WCAG AA electric violet `#7e22ce → #6d28d9 → #5b21b6` primary actions and `#9333ea → #7c3aed → #5b21b6` hero CTAs with white text >= 5.38:1 contrast, `#c084fc` focus rings).
 - **Full-viewport 3D interactive cosmic canvas (`#cosmos-stage`):** pure Canvas 2D perspective projection with 3D star/prism nodes, volumetric nebula clouds, constellation filaments near pointer, smooth camera parallax, click-triggered 3D shockwave rings, subtle playback energy boost, and zero CPU usage when `3D depth` is toggled off, tab is hidden, mobile viewport, or `prefers-reduced-motion: reduce`.
 - **Interactive 3D card tilt & pointer spotlight:** `.library-hero` reel cards, `.candidate`, `.tool-button`, and `.publish-target` respond to pointer coordinates via CSS custom properties (`--depth-rx/ry`, `--tilt-rx/ry`, `--spot-x/y`). `#video`, `.screen`, and form controls are never transformed.
 - **Interactive Selection Timeline:** live vertical playhead line across all lanes synchronized with playback, plus click-to-seek directly on SVG tracks in source preview mode.

@@ -35,6 +35,7 @@ function readStoredArray(key) {
     return clean;
   } catch { return []; }
 }
+const MAX_PUBLISH_CAPTION = Math.max(3200, ...Object.values(publishPlatforms).map(p => p.maxChars || 0));
 function readStoredObject(key, valueType) {
   try {
     const raw=localStorage.getItem(key)||'{}';
@@ -45,7 +46,7 @@ function readStoredObject(key, valueType) {
     for (const name of Object.keys(value).slice(0,500)) {
       if (!validKey.test(name)) continue;
       if (valueType==='mark' && value[name]===true) clean[name]=true;
-      else if (valueType==='caption' && typeof value[name]==='string' && value[name].length<=2200) clean[name]=value[name];
+      else if (valueType==='caption' && typeof value[name]==='string' && value[name].length<=MAX_PUBLISH_CAPTION) clean[name]=value[name];
     }
     return clean;
   } catch { return Object.create(null); }
@@ -324,7 +325,7 @@ function syncTimelinePosition() {
   slider.value = sourceTime;
   position.textContent = sourceTime.toFixed(3) + ' s';
   const span = Math.max(0.001, Number(c.end) - Number(c.start));
-  const pct = Math.max(0, Math.min(1000, 1000 * (sourceTime - Number(c.start)) / span)).toFixed(2);
+  const pct = Math.max(0, Math.min(996, 1000 * (sourceTime - Number(c.start)) / span)).toFixed(2);
   for (const head of document.querySelectorAll('.timeline-playhead')) {
     head.setAttribute('x', pct);
   }
@@ -533,8 +534,8 @@ function initCosmos3D() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const particles = Array.from({length:86}, (_, i) => ({
-    x:(Math.sin(i * 12.9898) * 43758.5453 % 1) * 2 - 1,
-    y:(Math.sin(i * 78.233) * 19341.1234 % 1) * 2 - 1,
+    x:(Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1) * 2 - 1,
+    y:(Math.abs(Math.sin(i * 78.233) * 19341.1234) % 1) * 2 - 1,
     z:(i + 1) / 86,
     hue:[268,284,296,252,276][i % 5],
     size:1.1 + (i % 4) * 0.55
@@ -641,9 +642,9 @@ function initCosmos3D() {
     }
     state3d.raf = requestAnimationFrame(drawFrame);
   }
-  resize();
-  window.addEventListener('resize', resize, {passive:true});
+  window.addEventListener('resize', () => { if (state3d.running) resize(); }, {passive:true});
   document.addEventListener('pointermove', event => {
+    if (!state3d.running) return;
     state3d.pointerX = Math.max(-1, Math.min(1, (event.clientX / width) * 2 - 1));
     state3d.pointerY = Math.max(-1, Math.min(1, (event.clientY / height) * 2 - 1));
   }, {passive:true});
@@ -660,6 +661,7 @@ function initCosmos3D() {
     pulse(x, y) { state3d.pulses += 1; pulses.push({x, y, age:0}); },
     start() {
       if (state3d.running) return;
+      resize();
       state3d.running = true; state3d.last = 0;
       state3d.raf = requestAnimationFrame(drawFrame);
     },
@@ -667,6 +669,8 @@ function initCosmos3D() {
       state3d.running = false;
       if (state3d.raf) cancelAnimationFrame(state3d.raf);
       state3d.raf = 0;
+      pulses.length = 0;
+      ctx.clearRect(0, 0, width, height);
     }
   };
 }
@@ -789,7 +793,7 @@ function publishingPage() {
   const accountRows=state.destinations.length ? state.destinations.map(destination => {
     const platform=publishPlatforms[destination.platform];
     if (!platform) return '';
-    return '<div class="list-row"><div><strong>'+escapeText(platform.label)+'</strong><small>'+escapeText(destination.label)+'</small></div><div class="actions"><a class="button" href="'+escapeText(platform.url)+'" target="_blank" rel="noopener noreferrer">Open '+escapeText(platform.label)+'</a><button type="button" class="button danger" data-action="remove-destination" data-destination="'+escapeText(destination.id)+'">Remove</button></div></div>';
+    return '<div class="list-row"><div><strong>'+escapeText(platform.label)+'</strong><small dir="auto">'+escapeText(destination.label)+'</small></div><div class="actions"><a class="button" href="'+escapeText(platform.url)+'" target="_blank" rel="noopener noreferrer">Open '+escapeText(platform.label)+'</a><button type="button" class="button danger" data-action="remove-destination" data-destination="'+escapeText(destination.id)+'">Remove</button></div></div>';
   }).join('') : '<div class="empty"><h3>No publishing destinations yet</h3><p>Add the real accounts or Pages you control. These are local shortcuts only; no login or password is stored.</p></div>';
   const clips=approved.map(clip => {
     const baseCaption=publishingCaption(clip);
@@ -800,8 +804,8 @@ function publishingPage() {
       const caption=Object.prototype.hasOwnProperty.call(state.publishCaptions,key) ? state.publishCaptions[key] : baseCaption;
       const marked=Boolean(state.publishMarks[key]);
       const cc=charCountLabel(caption, destination.platform);
-      return '<div class="publish-target"><div class="publish-target-head"><div><strong>'+escapeText(platform.label)+'</strong><small>'+escapeText(destination.label)+'</small></div>'+badge(marked?'Marked posted by you':'Not yet marked',marked?'good':'')+'</div>' +
-        '<label class="field">Caption for this account<textarea rows="3" maxlength="3200" data-publish-caption data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'" data-platform="'+escapeText(destination.platform)+'">'+escapeText(caption)+'</textarea><span class="char-count '+(cc.over?'over':'')+'" data-char-for="'+escapeText(key)+'">'+escapeText(cc.label)+'</span></label>' +
+      return '<div class="publish-target"><div class="publish-target-head"><div><strong>'+escapeText(platform.label)+'</strong><small dir="auto">'+escapeText(destination.label)+'</small></div>'+badge(marked?'Marked posted by you':'Not yet marked',marked?'good':'')+'</div>' +
+        '<label class="field">Caption for this account<textarea rows="3" maxlength="'+MAX_PUBLISH_CAPTION+'" dir="auto" data-publish-caption data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'" data-platform="'+escapeText(destination.platform)+'">'+escapeText(caption)+'</textarea><span class="char-count '+(cc.over?'over':'')+'" data-char-for="'+escapeText(key)+'">'+escapeText(cc.label)+'</span></label>' +
         '<div class="actions"><button type="button" class="button" data-action="copy-caption" data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">Copy caption</button>' +
         '<a class="button primary" href="'+escapeText(platform.url)+'" target="_blank" rel="noopener noreferrer">Open '+escapeText(platform.label)+' upload</a>' +
         '<button type="button" class="button" data-action="toggle-posted" data-clip="'+escapeText(clip.id)+'" data-destination="'+escapeText(destination.id)+'">'+(marked?'Undo mark':'Mark posted')+'</button></div></div>';
@@ -846,6 +850,7 @@ function bindVideo(requestedTime=null, fullSource=false) {
   };
   const seekWhenReady = () => {
     if (requestedTime !== null || seek > 0) video.currentTime = Math.max(0, Math.min(seek, end));
+    syncTimelinePosition();
   };
   video.onloadedmetadata = seekWhenReady;
   if (video.readyState > 0) seekWhenReady();
@@ -1282,6 +1287,7 @@ document.addEventListener('click', async event => {
       const video = $('#video');
       video.src = mediaUrl('source');
       state.sourceView = true;
+      drawTimeline();
       syncAmbient();
       bindVideo(cue.start,true);
       $('.monitor-head span').textContent = 'Source preview';
@@ -1432,9 +1438,11 @@ document.addEventListener('click', event => {
   const c = current(), video = $('#video');
   if (!c || !video || (c.rendered && !state.sourceView)) return;
   const rect = svg.getBoundingClientRect();
-  if (!rect.width) return;
+  if (!rect.width || video.readyState < 1) return;
+  const span = Number(c.end) - Number(c.start);
+  if (!(span > 0)) return;
   const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-  const target = Number(c.start) + ratio * (Number(c.end) - Number(c.start));
+  const target = Number(c.start) + ratio * span;
   if (!Number.isFinite(target)) return;
   video.currentTime = target;
   const slider = $('#timeline-scrub'), position = $('#timeline-position');
@@ -1583,7 +1591,7 @@ function toolsPanel() {
     ${formField('Focal X (0–1)',`<input id="tool-focal-x" type="number" min="0" max="1" step="0.01" value="0.5">`)}
     ${formField('Focal Y (0–1)',`<input id="tool-focal-y" type="number" min="0" max="1" step="0.01" value="0.5">`)}
     ${formField('Preview watermark text',`<input id="tool-watermark-text" maxlength="40" value="PREVIEW">`)}
-    ${formField('Edit instruction (EN/AR)',`<input id="tool-instruction" maxlength="300" placeholder="Find strongest 10 moments, 30-60 second vertical clips, Arabic captions, export approved">`)}
+    ${formField('Edit instruction (EN/AR)',`<input id="tool-instruction" dir="auto" maxlength="300" placeholder="Find strongest 10 moments, 30-60 second vertical clips, Arabic captions, export approved">`)}
     ${formField('Locale for hashtags (optional)',`<input id="tool-locale" maxlength="80" placeholder="e.g. Cairo, Egypt">`)}
     ${formField('Past metrics CSV (optional, learning loop)',`<textarea id="tool-metrics-csv" rows="3" placeholder="platform,clip,views,likes,comments,shares,saves,watch_through,hook_type,duration_s"></textarea>`)}</div>
     ${progress}
@@ -1603,6 +1611,10 @@ function updateToolProgress(tool) {
   label.textContent = `Running ${tool} · elapsed ${clock(elapsed)} · ${estimate}`;
 }
 async function runTool(tool) {
+  if (state.toolBusy) {
+    notice('Wait for the current tool to finish.', true);
+    return;
+  }
   const preset = $('#tool-preset')?.value || state.project?.platform || 'reels';
   const profile = $('#tool-profile')?.value || 'final';
   const parseList = value => String(value || '').split(/[,\s]+/).filter(Boolean).map(Number);
@@ -1620,6 +1632,7 @@ async function runTool(tool) {
     locale:$('#tool-locale')?.value || '',
     metrics_csv:$('#tool-metrics-csv')?.value || '',
     fetch:true};
+  clearInterval(state.toolTimer);
   state.toolBusy = tool; state.toolStartedAt = performance.now(); drawTab();
   updateToolProgress(tool);
   state.toolTimer = setInterval(() => updateToolProgress(tool), 500);
@@ -1652,18 +1665,27 @@ function buildPaletteItems() {
   for (const [key, label] of Object.entries(tabNames)) {
     items.push({label:`Open tab: ${label}`, meta:'Inspector', run:() => {
       if (!state.project) return;
-      state.view = 'desk'; state.tab = key; draw();
+      state.view = 'desk'; state.tab = key;
+      if (location.hash !== `#desk/${state.project.id}`) history.replaceState(null, '', `#desk/${state.project.id}`);
+      draw();
     }});
   }
   for (const c of (state.project?.candidates || []).slice(0, 20)) {
     items.push({label:`Select clip: ${c.title || c.id}`, meta:`${clock(c.start)}–${clock(c.end)}`, run:() => {
-      state.view = 'desk'; state.clipId = c.id; state.sourceView = false; draw();
+      if (state.clipId !== c.id) state.cutDraft = null;
+      state.view = 'desk'; state.clipId = c.id; state.sourceView = false;
+      state.creative = null; state.proposal = null; state.visual = null; state.moments = null;
+      if (state.project && location.hash !== `#desk/${state.project.id}`) history.replaceState(null, '', `#desk/${state.project.id}`);
+      draw();
     }});
   }
   for (const [tool, label, hint] of TOOL_BUTTONS) {
     items.push({label:`${label} (${tool})`, meta:'Tool', search:hint, run:() => {
       if (!state.project) { notice('Open a project first to run project tools.', true); return; }
-      state.view = 'desk'; state.tab = 'tools'; draw();
+      if (state.toolBusy) { notice('Wait for the current tool to finish.', true); return; }
+      state.view = 'desk'; state.tab = 'tools';
+      if (location.hash !== `#desk/${state.project.id}`) history.replaceState(null, '', `#desk/${state.project.id}`);
+      draw();
       runTool(tool).catch(notifyError);
     }});
   }
@@ -1671,14 +1693,19 @@ function buildPaletteItems() {
 }
 function renderPaletteItems(query='') {
   const list = $('#palette-list');
+  const input = $('#palette-input');
   if (!list) return;
   const q = String(query || '').trim().toLocaleLowerCase();
   paletteItems = buildPaletteItems().filter(item =>
     !q || (item.label + ' ' + item.meta + ' ' + (item.search || '')).toLocaleLowerCase().includes(q));
   paletteActive = 0;
   list.innerHTML = paletteItems.slice(0, 30).map((item, idx) =>
-    `<li><button type="button" class="palette-item" data-palette-idx="${idx}" aria-selected="${idx === 0}"><span>${escapeText(item.label)}</span><small>${escapeText(item.meta)}</small></button></li>`).join('')
-    || '<li><p class="hint">No matching commands.</p></li>';
+    `<li role="none"><button type="button" id="palette-opt-${idx}" role="option" class="palette-item" data-palette-idx="${idx}" aria-selected="${idx === 0}"><span dir="auto">${escapeText(item.label)}</span><small>${escapeText(item.meta)}</small></button></li>`).join('')
+    || '<li role="none"><p class="hint">No matching commands.</p></li>';
+  if (input) {
+    if (paletteItems.length) input.setAttribute('aria-activedescendant', 'palette-opt-0');
+    else input.removeAttribute('aria-activedescendant');
+  }
 }
 function runPaletteItem(idx) {
   const item = paletteItems[idx];
@@ -1687,7 +1714,8 @@ function runPaletteItem(idx) {
   Promise.resolve(item.run()).catch(notifyError);
 }
 function openCommandPalette() {
-  openDialog('Command palette', '<input id="palette-input" type="search" placeholder="Jump to view, clip, tab, or any of the 38 tools…" aria-label="Search commands" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Commands"></ul>');
+  if (state.transfer?.active) { notice('Finish or pause the active upload before opening the command palette.', true); return; }
+  openDialog('Command palette', '<input id="palette-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="palette-list" dir="auto" placeholder="Jump to view, clip, tab, or any of the 38 tools…" aria-label="Search commands" autocomplete="off"><ul id="palette-list" role="listbox" aria-label="Commands"></ul>');
   renderPaletteItems('');
   $('#palette-input')?.focus();
 }
@@ -1708,7 +1736,7 @@ document.addEventListener('keydown', async event => {
   const modifier = event.ctrlKey || event.metaKey;
   if (modifier && event.key.toLowerCase() === 'k') {
     event.preventDefault();
-    openCommandPalette();
+    if (!$('#dialog')?.open) openCommandPalette();
     return;
   }
   if ($('#dialog')?.open) {
@@ -1717,13 +1745,14 @@ document.addEventListener('keydown', async event => {
       closeDialog();
       return;
     }
-    if (event.target.id === 'palette-input' && ['ArrowDown','ArrowUp','Enter'].includes(event.key)) {
+    if ((event.target.id === 'palette-input' || event.target.classList?.contains('palette-item')) && ['ArrowDown','ArrowUp','Enter'].includes(event.key)) {
       const buttons = [...document.querySelectorAll('.palette-item')];
       if (!buttons.length) return;
       event.preventDefault();
       if (event.key === 'Enter') { runPaletteItem(paletteActive); return; }
       paletteActive = (paletteActive + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
       buttons.forEach((b, i) => b.setAttribute('aria-selected', String(i === paletteActive)));
+      $('#palette-input')?.setAttribute('aria-activedescendant', buttons[paletteActive].id);
       buttons[paletteActive].scrollIntoView({block:'nearest'});
     }
     return;  // no shortcuts behind a modal, including undo/redo

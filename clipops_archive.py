@@ -15,6 +15,7 @@ import time
 import zipfile
 
 MAX_ARCHIVE_FILES = 500
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_ARCHIVE_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024
 
@@ -81,12 +82,28 @@ def restore_archive(zip_path, dest_dir):
         infos = archive.infolist()
         if len(infos) > MAX_ARCHIVE_FILES:
             raise ValueError(f"Archive contains too many entries (max {MAX_ARCHIVE_FILES})")
-        by_name = {info.filename: info for info in infos}
+        by_name = {}
+        for info in infos:
+            if info.filename in by_name:
+                raise ValueError(f"Archive contains duplicate member: {info.filename}")
+            by_name[info.filename] = info
         if "manifest.json" not in by_name:
             raise ValueError("Archive manifest is missing")
-        if by_name["manifest.json"].file_size > 4 * 1024 * 1024:
+        manifest_info = by_name["manifest.json"]
+        if manifest_info.file_size > MAX_MANIFEST_BYTES:
             raise ValueError("Archive manifest exceeds safe size limit")
-        manifest = json.loads(archive.read("manifest.json"))
+        manifest_chunks = []
+        manifest_bytes = 0
+        with archive.open(manifest_info, "r") as stream:
+            while True:
+                chunk = stream.read(min(1 << 20, MAX_MANIFEST_BYTES + 1 - manifest_bytes))
+                if not chunk:
+                    break
+                manifest_bytes += len(chunk)
+                if manifest_bytes > MAX_MANIFEST_BYTES:
+                    raise ValueError("Archive manifest expanded beyond safe size limit")
+                manifest_chunks.append(chunk)
+        manifest = json.loads(b"".join(manifest_chunks))
         if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
             raise ValueError("Archive manifest is invalid")
         total_bytes = 0
@@ -99,7 +116,7 @@ def restore_archive(zip_path, dest_dir):
             expected_bytes = meta.get("bytes")
             if info.file_size > MAX_ARCHIVE_MEMBER_BYTES:
                 raise ValueError(f"Archive member exceeds safe size limit: {name}")
-            if not isinstance(expected_bytes, int) or expected_bytes < 0 or info.file_size != expected_bytes:
+            if type(expected_bytes) is not int or expected_bytes < 0 or info.file_size != expected_bytes:
                 raise ValueError(f"Archive member size does not match manifest: {name}")
             total_bytes += info.file_size
             if total_bytes > MAX_ARCHIVE_TOTAL_BYTES:
@@ -124,6 +141,12 @@ def restore_archive(zip_path, dest_dir):
                 failed.append({"file": name, "reason": "sha256 mismatch"})
                 continue
             target = dest_dir.joinpath(*member.parts)
+            # Reject symlinks anywhere along the target parent chain inside dest_dir.
+            probe = dest_dir
+            for part in member.parts[:-1]:
+                probe = probe / part
+                if probe.is_symlink():
+                    raise ValueError("Restore target escapes the selected folder")
             target.parent.mkdir(parents=True, exist_ok=True)
             if not target.resolve().is_relative_to(dest_dir) or target.is_symlink():
                 raise ValueError("Restore target escapes the selected folder")
